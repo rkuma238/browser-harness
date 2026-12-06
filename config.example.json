@@ -1,0 +1,51 @@
+{
+  "models": [
+    "anthropic/claude-sonnet-4.5",
+    "anthropic/claude-haiku-4.5",
+    "openai/gpt-4o-mini",
+    "google/gemini-3.8-flash",
+    "deepseek/deepseek-chat"
+  ],
+  "defaultModel": "openai/gpt-4o-mini",
+
+  "endpoints": [
+    { "name": "OpenRouter", "baseUrl": "https://openrouter.ai/api/v1" },
+    { "name": "local-llama", "baseUrl": "http://localhost:8080/v1" }
+  ],
+  "activeEndpoint": "OpenRouter",
+
+  "headless": false,
+  "maxToolTurns": 25,
+
+  "schedules": [
+    {
+      "name": "example-daily-note",
+      "time": "09:00",
+      "prompt": "Open the page I care about, summarise what changed today, and post it to Slack.",
+      "skills": [],
+      "model": "openai/gpt-4o-mini",
+      "enabled": false
+    }
+  ],
+
+  "dailyBilling": {
+    "slackUrl": "https://app.slack.com/client/<TEAM_ID>/<CHANNEL_ID>",
+    "slackComposer": ".ql-editor[contenteditable=\"true\"]",
+    "slackSend": "button[data-qa=\"texty_send_button\"]",
+    "pageLoadMs": 14000,
+    "billingPages": [
+      {
+        "name": "my-project (whole bill)",
+        "url": "https://console.cloud.google.com/billing/reports?project=<PROJECT_ID>",
+        "filter": null
+      },
+      {
+        "name": "my-other-project (label filtered)",
+        "url": "https://console.cloud.google.com/billing/reports?project=<PROJECT_ID>",
+        "filter": { "labelKey": "app", "labelValuePrefix": "myprefix-" },
+        "pinnedFilteredUrl": "",
+        "note": "Apply the label filter once in the browser, copy the resulting URL into pinnedFilteredUrl. Until then the task withholds the numbers instead of reporting them unfiltered."
+      }
+    ]
+  }
+}

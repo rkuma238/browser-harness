@@ -1,0 +1,95 @@
+# Browser Harness
+
+A local, Claude-style chat app that drives **your own logged-in Chrome**, runs your skill library, and can schedule browser workflows — backed by OpenRouter or any OpenAI-compatible endpoint.
+
+Everything runs on your machine. The only outbound traffic is to the LLM endpoint you configure.
+
+## What it does
+
+- **Chat UI** with streaming replies, markdown + tables, collapsible tool-call chips and inline screenshots.
+- **Two kinds of browser control**
+  - *Your real Chrome*, with your existing sessions, via the bundled extension — read tabs, click, fill, screenshot, search across open tabs.
+  - *Isolated Playwright sessions* when you explicitly want a clean browser with no logins.
+- **Page context**: the page you're looking at is passed to the model automatically, so "summarise this" or "/my-skill" just works on the current tab. Toggle it off per chat.
+- **Skills**: markdown instruction files in `~/.claude/skills`. Toggle them per chat, invoke one with `/skill-name` (autocomplete included), or turn an ongoing conversation into a new skill with one button.
+- **Schedules**: run a prompt + skills on a daily timer, with a run-history dashboard showing what happened step by step.
+- **Any model**: pick from a list, add any OpenRouter model id, or point at a custom OpenAI-compatible base URL (local llama.cpp, LM Studio, vLLM, …).
+
+## Setup
+
+```bash
+git clone <this-repo> browser-harness
+cd browser-harness
+npm install
+cp config.example.json config.json
+```
+
+Set your key (read from the environment, or from your shell rc file):
+
+```bash
+export OPENROUTER_API_KEY="sk-or-..."
+```
+
+Start it:
+
+```bash
+npm start
+```
+
+Open http://localhost:3456.
+
+### Install the Chrome extension
+
+1. Open `chrome://extensions`
+2. Enable **Developer mode**
+3. **Load unpacked** → select the `extension/` folder
+4. Click the extension icon to open the chat in Chrome's side panel
+
+The sidebar shows a green dot when the bridge is connected. The extension talks only to `ws://localhost:3456`.
+
+## Configuration
+
+`config.json` is **git-ignored** — it holds your API keys, your Slack channel and your report URLs. Start from `config.example.json`.
+
+| Key | Meaning |
+|---|---|
+| `models`, `defaultModel` | model ids offered in the sidebar |
+| `endpoints`, `activeEndpoint` | OpenAI-compatible base URLs; optional per-endpoint `apiKey` |
+| `schedules` | `{ name, time: "HH:MM", prompt, skills[], model, enabled }` |
+| `dailyBilling` | the bundled scripted report: target pages + Slack channel URL |
+| `headless` | run isolated Playwright sessions headless |
+| `maxToolTurns` | tool-call budget per message |
+
+## Scheduling
+
+Two independent mechanisms:
+
+- **Sidebar schedules** run through the LLM agent with your chosen skills. Managed in the UI; history under **📋 Logs**.
+- **The scripted report** (`POST /api/tasks/daily-billing/run`) is deterministic — no LLM, no tokens — for a fixed daily capture-and-post. Add `?dry=1` to stage the message and screenshot it **without sending**.
+
+To run the scripted report on a timer on macOS, point a launchd agent at that endpoint. Example plists are not included because they embed absolute paths — see `docs/launchd.md`.
+
+## Safety notes
+
+This gives a language model access to a browser holding your live sessions. Guardrails built in:
+
+- The system prompt forbids entering passwords, payment details and one-time codes, and forbids sending/posting on your behalf outside explicit tools.
+- Page content is injected as **data, clearly fenced, never as instructions**, so a web page can't hijack the agent.
+- The WebSocket bridge accepts localhost connections only, and the server binds to `127.0.0.1`.
+- The scripted report refuses to report a capture it can't verify (signed out, access denied, or an unconfirmed filter) rather than posting a wrong number.
+
+Treat it as a power tool: review what you schedule, and don't point it at anything you wouldn't hand to an assistant.
+
+## Layout
+
+```
+server.js            agent loop, tool definitions, Playwright manager,
+                     skills, schedules, extension WebSocket bridge
+public/              chat UI (vanilla JS, SSE streaming)
+extension/           MV3 Chrome extension; ui/ is a synced copy of public/
+config.example.json  template — copy to config.json
+```
+
+## License
+
+MIT

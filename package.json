@@ -1,0 +1,14 @@
+{
+  "name": "browser-harness",
+  "version": "1.0.0",
+  "description": "Claude-style local chat harness: OpenRouter backend, Claude Code skills, multi-browser control (Playwright + logged-in Chrome via extension)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "playwright-core": "^1.49.0",
+    "ws": "^8.18.0"
+  }
+}

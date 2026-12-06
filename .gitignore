@@ -1,0 +1,18 @@
+# dependencies
+node_modules/
+
+# LOCAL CONFIG — contains API keys, your Slack channel and your report URLs.
+# Never commit this. Copy config.example.json to config.json and edit locally.
+config.json
+
+# captured screenshots of your real browser tabs (can contain anything you had open)
+screens/
+
+# run history and server logs (contain page text and tool output)
+logs/
+
+# skill library copied in from ~/.claude/skills at runtime — your own skills, not part of this repo
+extension/skills/
+
+# macOS
+.DS_Store

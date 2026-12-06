@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser Harness</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="brand">⌘ Browser Harness <button id="hideSidebar" class="btn subtle" style="margin:0" title="Hide settings">✕</button></div>
+    <button id="newChat" class="btn wide">+ New chat</button>
+
+    <section>
+      <h3>Endpoint</h3>
+      <select id="epSelect"></select>
+      <div id="epUrl" class="status muted" style="word-break:break-all"></div>
+      <details id="epAdd">
+        <summary class="muted" style="cursor:pointer;font-size:12px">+ add custom OpenAI-compatible endpoint</summary>
+        <input id="epName" placeholder="name, e.g. local-llama" style="margin-top:6px">
+        <input id="epBase" placeholder="base URL, e.g. http://localhost:8080/v1" style="margin-top:6px">
+        <input id="epKey" type="password" placeholder="API key (leave empty if none)" style="margin-top:6px">
+        <button id="addEp" class="btn wide" style="margin-top:6px">Save endpoint</button>
+      </details>
+    </section>
+
+    <section>
+      <h3>Model</h3>
+      <select id="modelSelect"></select>
+      <div class="row">
+        <input id="newModel" placeholder="add model id, e.g. qwen/qwen-2.5-72b-instruct">
+        <button id="addModel" class="btn">Add</button>
+      </div>
+      <button id="removeModel" class="btn subtle wide">Remove selected model</button>
+    </section>
+
+    <section>
+      <h3>Browsers</h3>
+      <div id="extStatus" class="status"><span class="dot off"></span> logged-in Chrome: checking…</div>
+      <div id="pwSessions" class="status muted">no isolated sessions</div>
+    </section>
+
+    <section>
+      <h3>Schedules <button id="openLogs" class="btn subtle" style="margin:0;float:right" title="Run history">📋 Logs</button></h3>
+      <div id="schedList" class="status muted">none yet</div>
+      <details id="schedAdd">
+        <summary class="muted" style="cursor:pointer;font-size:12px">+ schedule a task / skill</summary>
+        <input id="schedName" placeholder="name, e.g. daily-screener-note" style="margin-top:6px">
+        <input id="schedTime" type="time" value="09:00" style="margin-top:6px">
+        <select id="schedSkills" multiple size="5" style="margin-top:6px" title="skills for this schedule (Cmd-click for multiple)"></select>
+        <div class="muted" style="font-size:11px;margin-top:2px">⌘-click to pick multiple skills</div>
+        <textarea id="schedPrompt" rows="3" placeholder="What should the agent do? It will use the selected skills + model." style="margin-top:6px"></textarea>
+        <button id="addSched" class="btn wide" style="margin-top:6px">Save schedule</button>
+      </details>
+    </section>
+
+    <section id="skillsSection">
+      <h3>Skills <span id="skillCount" class="muted"></span></h3>
+      <input id="skillFilter" placeholder="filter skills…">
+      <div id="skillList"></div>
+    </section>
+  </aside>
+
+  <button id="gear" class="btn" title="Settings">⚙</button>
+  <button id="panelNewChat" class="btn" title="New chat">+ New</button>
+
+  <main id="main">
+    <div id="messages"></div>
+    <div id="composer">
+      <div id="slashMenu"></div>
+      <div id="pageCtxBar"><label><input type="checkbox" id="useCtx" checked> 📄 use the page I'm viewing</label> <span id="ctxName" class="muted"></span></div>
+      <textarea id="input" rows="2" placeholder="Message… (/ for skills, Enter to send)"></textarea>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <button id="send" class="btn primary">Send</button>
+        <button id="stop" class="btn danger" style="display:none">Stop</button>
+        <button id="toSkill" class="btn subtle" style="margin:0" title="Turn this conversation into a reusable skill">➕ Skill</button>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="logsModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <b id="logsTitle">Run history</b>
+      <span class="muted" id="logsSub"></span>
+      <button id="logsRefresh" class="btn subtle" style="margin:0">⟳</button>
+      <button id="logsClose" class="btn subtle" style="margin:0">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="runList"></div>
+      <div id="runDetail"></div>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

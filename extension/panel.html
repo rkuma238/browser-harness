@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #1a1915; }
+  #frame { border: 0; width: 100%; height: 100%; }
+  #fallback { display: none; color: #e8e4d8; font: 14px -apple-system, sans-serif; padding: 20px; }
+  #fallback a { color: #d97648; }
+</style>
+</head>
+<body>
+<iframe id="frame" src="http://localhost:3456"></iframe>
+<div id="fallback">
+  Harness not reachable. Is the server running?<br><br>
+  <a href="http://localhost:3456" target="_blank">Open in a tab</a>
+</div>
+<script src="panel.js"></script>
+</body>
+</html>
