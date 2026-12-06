@@ -1,11 +1,37 @@
 {
   "manifest_version": 3,
   "name": "Browser Harness Bridge",
-  "version": "1.3",
+  "version": "1.4",
   "description": "Self-contained chat for your logged-in Chrome, powered by the local browser-harness. Click the icon to open the chat.",
-  "permissions": ["tabs", "scripting", "activeTab", "alarms", "sidePanel", "storage", "notifications"],
-  "host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background.js" },
-  "side_panel": { "default_path": "ui/index.html" },
-  "action": { "default_title": "Open Browser Harness chat" }
+  "permissions": [
+    "tabs",
+    "scripting",
+    "activeTab",
+    "alarms",
+    "sidePanel",
+    "storage",
+    "notifications"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "ui/index.html"
+  },
+  "action": {
+    "default_title": "Open Browser Harness chat",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
 }

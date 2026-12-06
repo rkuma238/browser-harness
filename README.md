@@ -19,10 +19,24 @@ Everything runs on your machine. The only outbound traffic is to the LLM endpoin
 
 **A — Extension only (standalone).** No server, no Node, no terminal. The panel calls your LLM endpoint directly and drives Chrome itself.
 
-1. Download/clone this repo
-2. `chrome://extensions` → **Developer mode** → **Load unpacked** → select `extension/`
-3. Click the extension icon to open the side panel
-4. In **Standalone mode** in the sidebar, enter a base URL (e.g. `https://openrouter.ai/api/v1`), your API key and a model id → **Save**
+```bash
+git clone https://github.com/rkuma238/browser-harness.git
+```
+
+1. Open `chrome://extensions`
+2. Turn on **Developer mode** (top-right)
+3. Click **Load unpacked** and select the **`extension`** folder *inside* the cloned repo — **not** the repo root
+
+   ```
+   browser-harness/            ← ✗ selecting this gives "Manifest file is missing or unreadable"
+   └── extension/              ← ✓ select THIS one (it contains manifest.json)
+       ├── manifest.json
+       ├── background.js
+       └── ui/
+   ```
+
+4. Click the extension icon to open the side panel
+5. In **Standalone mode** in the sidebar, enter a base URL (e.g. `https://openrouter.ai/api/v1`), your API key and a model id → **Save**
 
 Standalone gives you the full feature set:
 
@@ -45,7 +59,7 @@ Useful URL flags on the panel page: `?standalone=1` forces standalone even when 
 ## Setup
 
 ```bash
-git clone <this-repo> browser-harness
+git clone https://github.com/rkuma238/browser-harness.git
 cd browser-harness
 npm install
 cp config.example.json config.json
@@ -69,7 +83,7 @@ Open http://localhost:3456.
 
 1. Open `chrome://extensions`
 2. Enable **Developer mode**
-3. **Load unpacked** → select the `extension/` folder
+3. **Load unpacked** → select the `extension` folder inside the repo (the one containing `manifest.json`, not the repo root)
 4. Click the extension icon to open the chat in Chrome's side panel
 
 The sidebar shows a green dot when the bridge is connected. The extension talks only to `ws://localhost:3456`.
@@ -113,7 +127,7 @@ Treat it as a power tool: review what you schedule, and don't point it at anythi
 npm test
 ```
 
-66 unit tests, no network and no browser: `chrome.*` and `fetch` are mocked. They cover the standalone agent loop (tool calling, page context, error paths), skills, schedules, run history, the scheduler's due-logic, that every `chrome.scripting` argument stays serializable, that the manifest declares every permission the code uses, and that no credentials or private identifiers are committed.
+69 unit tests, no network and no browser: `chrome.*` and `fetch` are mocked. They cover the standalone agent loop (tool calling, page context, error paths), skills, schedules, run history, the scheduler's due-logic, that every `chrome.scripting` argument stays serializable, that the manifest declares every permission the code uses and references no missing files, and that no credentials or private identifiers are committed.
 
 ## Example skills
 

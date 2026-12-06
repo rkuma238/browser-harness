@@ -556,6 +556,31 @@ function loadScript(relPath, ctxExtras = {}) {
         }
       }
     });
+    test('every file the manifest references actually exists', () => {
+      const dir = path.join(ROOT, 'extension');
+      const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+      const refs = [];
+      if (m.background?.service_worker) refs.push(m.background.service_worker);
+      if (m.side_panel?.default_path) refs.push(m.side_panel.default_path);
+      if (m.action?.default_popup) refs.push(m.action.default_popup);
+      for (const o of [m.icons, m.action?.default_icon]) {
+        if (o) refs.push(...Object.values(o));
+      }
+      assert.ok(refs.length >= 3, 'manifest references suspiciously few files');
+      for (const r of refs) {
+        assert.ok(fs.existsSync(path.join(dir, r)), `manifest references missing file: ${r}`);
+      }
+    });
+    test('files the code loads at runtime exist', () => {
+      // e.g. notification icons referenced via chrome.runtime.getURL
+      const code = fs.readFileSync(path.join(ROOT, 'extension/background.js'), 'utf8');
+      for (const m of code.matchAll(/getURL\(['"]([^'"]+)['"]\)/g)) {
+        const rel = m[1];
+        if (rel.includes('${') || rel.endsWith('/')) continue;      // templated paths
+        if (/default-skills\/(?!index\.json)/.test(rel)) continue;  // per-skill, resolved at runtime
+        assert.ok(fs.existsSync(path.join(ROOT, 'extension', rel)), `code loads missing file: ${rel}`);
+      }
+    });
     test('bundled default skills are reachable from the extension root', () => {
       const idx = JSON.parse(fs.readFileSync(path.join(ROOT, 'extension/default-skills/index.json'), 'utf8'));
       assert.ok(idx.length > 0, 'no bundled skills');

@@ -391,7 +391,7 @@ const SW = {
     await this.saveRun(rec);
     try {
       chrome.notifications?.create?.({
-        type: 'basic', iconUrl: 'icon.png', title: 'Browser Harness',
+        type: 'basic', iconUrl: chrome.runtime.getURL('icons/icon128.png'), title: 'Browser Harness',
         message: `Schedule "${s.name}" ${rec.status === 'ok' ? 'completed' : 'failed'}`
       });
     } catch { /* notifications optional */ }
