@@ -1,6 +1,23 @@
 // browser-harness chat UI
 const $ = (id) => document.getElementById(id);
 const BASE = location.origin.startsWith('chrome-extension') ? 'http://localhost:3456' : '';
+// standalone = extension running with no local server (window.SA comes from standalone.js)
+let STANDALONE = false;
+async function detectMode() {
+  try {
+    const r = await fetch(BASE + '/api/status', { signal: AbortSignal.timeout(2500) });
+    STANDALONE = !r.ok && !!window.SA;
+  } catch {
+    STANDALONE = !!window.SA;
+  }
+  document.getElementById('saBox').style.display = STANDALONE ? '' : 'none';
+  document.getElementById('serverBox').style.display = STANDALONE ? 'none' : '';
+  for (const id of ['schedulesBox', 'logsBox']) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = STANDALONE ? 'none' : '';
+  }
+  return STANDALONE;
+}
 
 let history = [];          // full conversation (incl. tool msgs) as returned by server
 let enabledSkills = new Set(JSON.parse(localStorage.getItem('skills') || '[]'));
@@ -79,10 +96,10 @@ function addTabChip(ev) {
   messagesEl.appendChild(d);
   scroll();
 }
-function addImage(url) {
+function addImage(url, dataUrl) {
   const img = document.createElement('img');
   img.className = 'shot';
-  img.src = BASE + url;
+  img.src = dataUrl || (BASE + url);
   messagesEl.appendChild(img);
   scroll();
 }
@@ -114,6 +131,12 @@ function offerSaveButton(el, draft) {
     const id = (nameM ? nameM[1] : 'new-skill').trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
     btn.disabled = true;
     btn.textContent = 'saving…';
+    if (STANDALONE) {
+      await window.SA.saveSkill(id, draft);
+      btn.textContent = `✓ saved — use /${id}`;
+      loadSkills();
+      return;
+    }
     try {
       const r = await fetch(BASE + '/api/skills/save', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -169,6 +192,58 @@ async function send() {
 
   let mdEl = null, buf = '', openTool = null;
 
+  const handleEvent = (ev) => {
+    if (ev.type === 'text') {
+      if (!mdEl) mdEl = addAssistantMsg();
+      buf += ev.delta;
+      mdEl.innerHTML = renderMd(buf);
+      scroll();
+    } else if (ev.type === 'tool_start') {
+      mdEl = null; buf = '';
+      openTool = addToolChip(ev.name, ev.args);
+    } else if (ev.type === 'tool_result') {
+      if (openTool) {
+        openTool.classList.remove('running');
+        openTool.querySelector('.body').textContent = ev.result;
+        if (openTool.querySelector('summary b')?.textContent === 'save_skill') loadSkills();
+      }
+      refreshStatus();
+    } else if (ev.type === 'tab_focus') {
+      mdEl = null; buf = '';
+      addTabChip(ev);
+    } else if (ev.type === 'page_context') {
+      $('ctxName').textContent = '— ' + (ev.title || ev.url || '').slice(0, 60);
+      $('ctxName').title = ev.url || '';
+    } else if (ev.type === 'image') {
+      addImage(ev.url, ev.dataUrl);
+    } else if (ev.type === 'done') {
+      history = ev.messages;
+    } else if (ev.type === 'error') {
+      addError(ev.message);
+    }
+  };
+
+  // --- standalone: run the agent loop inside the extension, no server involved
+  if (STANDALONE) {
+    try {
+      const final = await window.SA.chat({
+        messages: history,
+        skills: [...new Set([...enabledSkills, ...oneOffSkills])],
+        usePageContext: $('useCtx').checked,
+        emit: handleEvent,
+        signal: abortCtrl.signal
+      });
+      history = final;
+    } catch (e) {
+      if (e.name !== 'AbortError') addError(e.message);
+    }
+    if (mdEl) { const d = extractSkillDraft(mdEl); if (d) offerSaveButton(mdEl, d); }
+    abortCtrl = null;
+    $('send').style.display = '';
+    $('stop').style.display = 'none';
+    return;
+  }
+
   try {
     const resp = await fetch(BASE + '/api/chat', {
       method: 'POST',
@@ -216,7 +291,7 @@ async function send() {
           $('ctxName').textContent = '— ' + (ev.title || ev.url || '').slice(0, 60);
           $('ctxName').title = ev.url || '';
         } else if (ev.type === 'image') {
-          addImage(ev.url);
+          addImage(ev.url, ev.dataUrl);
         } else if (ev.type === 'done') {
           history = ev.messages;
         } else if (ev.type === 'error') {
@@ -500,7 +575,9 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') $('logsModal
 
 // ------------------------------------------------- skills
 async function loadSkills() {
-  allSkills = await fetch(BASE + '/api/skills').then(r => r.json());
+  allSkills = STANDALONE
+    ? await window.SA.skills()
+    : await fetch(BASE + '/api/skills').then(r => r.json());
   $('skillCount').textContent = `(${allSkills.length})`;
   renderSkills();
   // scheduler skill picker
@@ -553,6 +630,11 @@ $('toSkill').onclick = () => {
 
 // ------------------------------------------------- status
 async function refreshStatus() {
+  if (STANDALONE) {
+    $('extStatus').innerHTML = '<span class="dot on"></span> standalone — this Chrome, no server';
+    $('pwSessions').textContent = 'isolated sessions need the local server';
+    return;
+  }
   try {
     const s = await fetch(BASE + '/api/status').then(r => r.json());
     $('extStatus').innerHTML = `<span class="dot ${s.extensionConnected ? 'on' : 'off'}"></span> logged-in Chrome: ${s.extensionConnected ? 'connected' : 'not connected'}`;
@@ -563,5 +645,30 @@ async function refreshStatus() {
   } catch { /* server down */ }
 }
 
-loadModels(); loadSkills(); loadEndpoints(); loadSchedules(); refreshStatus();
-setInterval(refreshStatus, 5000);
+// standalone settings
+$('saSave').onclick = async () => {
+  await window.SA.saveSettings({
+    baseUrl: $('saBase').value.trim() || 'https://openrouter.ai/api/v1',
+    apiKey: $('saKey').value,
+    model: $('saModel').value.trim() || 'openai/gpt-4o-mini'
+  });
+  $('saSave').textContent = '✓ saved';
+  setTimeout(() => { $('saSave').textContent = 'Save'; }, 1500);
+};
+
+(async () => {
+  await detectMode();
+  if (STANDALONE) {
+    const s = await window.SA.settings();
+    $('saBase').value = s.baseUrl;
+    $('saKey').value = s.apiKey;
+    $('saModel').value = s.model;
+    const sel = $('modelSelect');
+    sel.innerHTML = `<option>${s.model}</option>`;
+    await loadSkills();
+    refreshStatus();
+  } else {
+    loadModels(); loadSkills(); loadEndpoints(); loadSchedules(); refreshStatus();
+    setInterval(refreshStatus, 5000);
+  }
+})();

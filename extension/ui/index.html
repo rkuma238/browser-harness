@@ -12,7 +12,16 @@
     <div class="brand">⌘ Browser Harness <button id="hideSidebar" class="btn subtle" style="margin:0" title="Hide settings">✕</button></div>
     <button id="newChat" class="btn wide">+ New chat</button>
 
-    <section>
+    <section id="saBox" style="display:none">
+      <h3>Standalone mode</h3>
+      <div class="status muted" style="margin-bottom:6px">Running without the local server — the extension talks to the LLM directly.</div>
+      <input id="saBase" placeholder="base URL, e.g. https://openrouter.ai/api/v1">
+      <input id="saKey" type="password" placeholder="API key" style="margin-top:6px">
+      <input id="saModel" placeholder="model id, e.g. openai/gpt-4o-mini" style="margin-top:6px">
+      <button id="saSave" class="btn wide" style="margin-top:6px">Save</button>
+    </section>
+
+    <section id="serverBox">
       <h3>Endpoint</h3>
       <select id="epSelect"></select>
       <div id="epUrl" class="status muted" style="word-break:break-all"></div>
@@ -41,7 +50,7 @@
       <div id="pwSessions" class="status muted">no isolated sessions</div>
     </section>
 
-    <section>
+    <section id="schedulesBox">
       <h3>Schedules <button id="openLogs" class="btn subtle" style="margin:0;float:right" title="Run history">📋 Logs</button></h3>
       <div id="schedList" class="status muted">none yet</div>
       <details id="schedAdd">
@@ -93,6 +102,7 @@
     </div>
   </div>
 </div>
+<script src="standalone.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

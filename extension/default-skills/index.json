@@ -1,0 +1,7 @@
+[
+  {
+    "id": "gcp-billing-to-slack",
+    "name": "gcp-billing-to-slack",
+    "description": "Capture the Google Cloud billing report for a given project — optionally filtered to a label key and a label-value prefix — and post the chart plus a summary to a given Slack channel. Parameterised; works for any project, label and channel."
+  }
+]

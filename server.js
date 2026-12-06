@@ -62,7 +62,7 @@ saveConfig(config);
 try {
   const uiDir = path.join(__dirname, 'extension', 'ui');
   fs.mkdirSync(uiDir, { recursive: true });
-  for (const f of ['index.html', 'style.css', 'app.js']) {
+  for (const f of ['index.html', 'style.css', 'app.js', 'standalone.js']) {
     fs.copyFileSync(path.join(__dirname, 'public', f), path.join(uiDir, f));
   }
 } catch (e) {

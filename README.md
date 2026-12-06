@@ -15,6 +15,19 @@ Everything runs on your machine. The only outbound traffic is to the LLM endpoin
 - **Schedules**: run a prompt + skills on a daily timer, with a run-history dashboard showing what happened step by step.
 - **Any model**: pick from a list, add any OpenRouter model id, or point at a custom OpenAI-compatible base URL (local llama.cpp, LM Studio, vLLM, …).
 
+## Two ways to run it
+
+**A — Extension only (standalone).** No server, no Node, no terminal. The panel calls your LLM endpoint directly and drives Chrome itself.
+
+1. Download/clone this repo
+2. `chrome://extensions` → **Developer mode** → **Load unpacked** → select `extension/`
+3. Click the extension icon to open the side panel
+4. In **Standalone mode** in the sidebar, enter a base URL (e.g. `https://openrouter.ai/api/v1`), your API key and a model id → **Save**
+
+You get: chat, control of your real Chrome (read/click/fill/screenshot/search tabs), active-page context, skills (bundled + ones you create in chat, stored in the extension), and `/slash` invocation. Settings and skills live in `chrome.storage.local`.
+
+**B — With the local server.** Adds isolated Playwright browsers, your whole `~/.claude/skills` library, scheduling, and the run-history dashboard. The extension detects the server automatically and uses it when present.
+
 ## Setup
 
 ```bash
@@ -79,6 +92,16 @@ This gives a language model access to a browser holding your live sessions. Guar
 - The scripted report refuses to report a capture it can't verify (signed out, access denied, or an unconfirmed filter) rather than posting a wrong number.
 
 Treat it as a power tool: review what you schedule, and don't point it at anything you wouldn't hand to an assistant.
+
+## Example skills
+
+`skills/` holds ready-to-use, fully parameterised skills:
+
+| Skill | What it does |
+|---|---|
+| [`gcp-billing-to-slack`](skills/gcp-billing-to-slack/SKILL.md) | capture a Google Cloud billing report for a project — optionally filtered to a label key and value prefix — and post the chart plus a summary to a Slack channel |
+
+Install one by copying its folder into `~/.claude/skills/` (server mode), or let the agent save it into the extension from chat (standalone). `extension/default-skills/` ships the same skills with the plugin so standalone mode has them out of the box.
 
 ## Layout
 

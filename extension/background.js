@@ -215,8 +215,17 @@ async function handle(cmd, params) {
   }
 }
 
+// Messages from the panel UI.
+// 'status' → bridge state. {cmd, params} → run a browser command locally, so the
+// panel works as a standalone agent even when the local harness server isn't running.
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg === 'status') sendResponse({ connected });
+  if (msg === 'status') { sendResponse({ connected }); return true; }
+  if (msg && msg.cmd) {
+    handle(msg.cmd, msg.params || {})
+      .then(result => sendResponse({ ok: true, result }))
+      .catch(e => sendResponse({ ok: false, error: e.message || String(e) }));
+    return true; // async
+  }
   return true;
 });
 
