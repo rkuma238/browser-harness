@@ -78,11 +78,15 @@
     <div id="messages"></div>
     <div id="composer">
       <div id="slashMenu"></div>
+      <div id="attachBar"></div>
+      <input type="file" id="fileInput" multiple style="display:none"
+             accept="image/*,text/*,.md,.csv,.tsv,.json,.yaml,.yml,.xml,.log,.js,.ts,.py,.sh,.sql,.html,.css">
       <div id="pageCtxBar"><label><input type="checkbox" id="useCtx" checked> 📄 use the page I'm viewing</label> <span id="ctxName" class="muted"></span></div>
       <textarea id="input" rows="2" placeholder="Message… (/ for skills, Enter to send)"></textarea>
       <div style="display:flex;flex-direction:column;gap:6px">
         <button id="send" class="btn primary">Send</button>
         <button id="stop" class="btn danger" style="display:none">Stop</button>
+        <button id="attachBtn" class="btn subtle" style="margin:0" title="Attach images or files (you can also drag-drop or paste)">📎 Attach</button>
         <button id="toSkill" class="btn subtle" style="margin:0" title="Turn this conversation into a reusable skill">➕ Skill</button>
       </div>
     </div>
@@ -102,6 +106,7 @@
     </div>
   </div>
 </div>
+<script src="attach.js"></script>
 <script src="standalone.js"></script>
 <script src="app.js"></script>
 </body>

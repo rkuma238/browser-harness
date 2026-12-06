@@ -7,6 +7,7 @@ Everything runs on your machine. The only outbound traffic is to the LLM endpoin
 ## What it does
 
 - **Chat UI** with streaming replies, markdown + tables, collapsible tool-call chips and inline screenshots.
+- **Attachments**: images and text/code files via the 📎 button, drag-and-drop onto the composer, or paste. Images go to the model as vision parts (downscaled to keep token cost sane); text files are inlined, fenced and labelled as data. Unsupported types are rejected with a reason rather than silently dropped.
 - **Two kinds of browser control**
   - *Your real Chrome*, with your existing sessions, via the bundled extension — read tabs, click, fill, screenshot, search across open tabs.
   - *Isolated Playwright sessions* when you explicitly want a clean browser with no logins.
@@ -47,6 +48,7 @@ Standalone gives you the full feature set:
 | Active-page context | the page you're on is passed in as fenced data |
 | Skills | bundled `default-skills/` plus any you create in chat, in `chrome.storage.local` |
 | `/slash` commands | same autocomplete, backed by extension storage |
+| Attachments | images and files read in the panel, no upload anywhere |
 | **Schedules** | the service worker runs them on a `chrome.alarms` tick, even with the panel closed |
 | **Run history** | every run is recorded and shown in the 📋 Logs dashboard |
 
@@ -127,7 +129,7 @@ Treat it as a power tool: review what you schedule, and don't point it at anythi
 npm test
 ```
 
-69 unit tests, no network and no browser: `chrome.*` and `fetch` are mocked. They cover the standalone agent loop (tool calling, page context, error paths), skills, schedules, run history, the scheduler's due-logic, that every `chrome.scripting` argument stays serializable, that the manifest declares every permission the code uses and references no missing files, and that no credentials or private identifiers are committed.
+82 unit tests, no network and no browser: `chrome.*` and `fetch` are mocked. They cover attachment classification and payload building, the standalone agent loop (tool calling, page context, error paths), skills, schedules, run history, the scheduler's due-logic, that every `chrome.scripting` argument stays serializable, that the manifest declares every permission the code uses and references no missing files, and that no credentials or private identifiers are committed.
 
 ## Example skills
 

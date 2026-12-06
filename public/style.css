@@ -120,3 +120,19 @@ select:focus, input:focus, textarea:focus { outline: 1px solid var(--accent); }
   #composer { padding: 10px 12px 14px; }
   .msg, .tool { max-width: 100%; }
 }
+
+/* attachments */
+#attachBar { position: absolute; bottom: 100%; left: 10%; right: 10%; margin-bottom: 22px; display: flex; flex-wrap: wrap; gap: 6px; }
+#attachBar:empty { display: none; }
+.att { display: flex; align-items: center; gap: 6px; background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; font-size: 12px; max-width: 260px; }
+.att img { width: 28px; height: 28px; object-fit: cover; border-radius: 4px; }
+.att .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att .sz { color: var(--muted); font-size: 11px; }
+.att .x { cursor: pointer; color: var(--muted); padding: 0 2px; }
+.att .x:hover { color: #ff8a8a; }
+.att.bad { border-color: #7a2e2e; }
+.msg.user .atts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.msg.user .atts img { max-width: 220px; max-height: 160px; border-radius: 8px; border: 1px solid var(--border); }
+.msg.user .atts .filechip { font-size: 11.5px; background: rgba(0,0,0,.25); border-radius: 6px; padding: 3px 8px; }
+#composer.dragging { outline: 2px dashed var(--accent); outline-offset: -6px; }
+@media (max-width: 640px) { #attachBar { left: 12px; right: 12px; } }

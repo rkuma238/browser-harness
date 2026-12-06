@@ -133,6 +133,86 @@ function loadScript(relPath, ctxExtras = {}) {
   }
 
   // =====================================================================
+  section('attach.js — images and files');
+  {
+    const { ATT } = loadScript('public/attach.js', {});
+
+    test('classifies images by mime and by extension', () => {
+      assert.strictEqual(ATT.classify('a.png', 'image/png'), 'image');
+      assert.strictEqual(ATT.classify('shot.JPG', ''), 'image');
+      assert.strictEqual(ATT.classify('x', 'image/webp'), 'image');
+    });
+    test('classifies text and code files', () => {
+      for (const n of ['notes.md', 'data.csv', 'conf.yaml', 'main.py', 'app.ts', 'q.sql']) {
+        assert.strictEqual(ATT.classify(n, ''), 'text', n);
+      }
+      assert.strictEqual(ATT.classify('x', 'text/plain'), 'text');
+      assert.strictEqual(ATT.classify('x', 'application/json'), 'text');
+    });
+    test('flags PDFs separately so the user gets a useful message', () => {
+      assert.strictEqual(ATT.classify('report.pdf', 'application/pdf'), 'pdf');
+    });
+    test('rejects binaries it cannot read', () => {
+      assert.strictEqual(ATT.classify('archive.zip', 'application/zip'), 'unsupported');
+      assert.strictEqual(ATT.classify('clip.mp4', 'video/mp4'), 'unsupported');
+    });
+
+    test('plain text with no attachments stays a plain string', () => {
+      assert.strictEqual(ATT.buildContent('hello', []), 'hello');
+    });
+    test('text files are inlined, fenced and labelled as data', () => {
+      const c = ATT.buildContent('summarise', [{ kind: 'text', name: 'notes.md', text: 'line one' }]);
+      assert.strictEqual(typeof c, 'string');
+      assert.match(c, /attached file: notes\.md/);
+      assert.match(c, /line one/);
+      assert.match(c, /end of notes\.md/);
+    });
+    test('oversized text is truncated, not dropped', () => {
+      const big = 'x'.repeat(ATT.MAX_TEXT_CHARS + 500);
+      const c = ATT.buildContent('', [{ kind: 'text', name: 'big.txt', text: big }]);
+      assert.ok(c.includes('[truncated]'), 'no truncation marker');
+      assert.ok(c.length < big.length + 2000, 'content not actually truncated');
+    });
+    test('images become OpenAI image_url parts', () => {
+      const c = ATT.buildContent('what is this?', [{ kind: 'image', name: 'a.png', dataUrl: 'data:image/png;base64,AAA' }]);
+      assert.ok(Array.isArray(c), 'expected a content array');
+      assert.strictEqual(c[0].type, 'text');
+      assert.strictEqual(c[1].type, 'image_url');
+      assert.strictEqual(c[1].image_url.url, 'data:image/png;base64,AAA');
+    });
+    test('an image with no text sends just the image part', () => {
+      const c = ATT.buildContent('   ', [{ kind: 'image', name: 'a.png', dataUrl: 'data:image/png;base64,AAA' }]);
+      assert.strictEqual(c.length, 1);
+      assert.strictEqual(c[0].type, 'image_url');
+    });
+    test('mixed images and text files combine correctly', () => {
+      const c = ATT.buildContent('check', [
+        { kind: 'text', name: 'n.txt', text: 'inline me' },
+        { kind: 'image', name: 'a.png', dataUrl: 'data:image/png;base64,AAA' }
+      ]);
+      assert.ok(Array.isArray(c));
+      assert.match(c[0].text, /inline me/);
+      assert.strictEqual(c.filter(p => p.type === 'image_url').length, 1);
+    });
+    test('rejected attachments never reach the payload', () => {
+      const c = ATT.buildContent('hi', [{ kind: 'bad', name: 'x.zip', note: 'unsupported' }]);
+      assert.strictEqual(c, 'hi');
+    });
+    test('contentToText and countImages read multimodal messages back', () => {
+      const c = ATT.buildContent('hello', [{ kind: 'image', name: 'a.png', dataUrl: 'data:image/png;base64,AAA' }]);
+      assert.strictEqual(ATT.contentToText(c), 'hello');
+      assert.strictEqual(ATT.countImages(c), 1);
+      assert.strictEqual(ATT.contentToText('plain'), 'plain');
+      assert.strictEqual(ATT.countImages('plain'), 0);
+    });
+    test('fmtSize is human readable', () => {
+      assert.strictEqual(ATT.fmtSize(512), '512 B');
+      assert.strictEqual(ATT.fmtSize(2048), '2 KB');
+      assert.strictEqual(ATT.fmtSize(3 * 1024 * 1024), '3.0 MB');
+    });
+  }
+
+  // =====================================================================
   section('standalone.js — browser tools');
   {
     const chrome = makeChromeMock();
@@ -593,7 +673,7 @@ function loadScript(relPath, ctxExtras = {}) {
       }
     });
     test('public/ and extension/ui/ copies are identical', () => {
-      for (const f of ['app.js', 'index.html', 'style.css', 'standalone.js']) {
+      for (const f of ['app.js', 'index.html', 'style.css', 'standalone.js', 'attach.js']) {
         const a = fs.readFileSync(path.join(ROOT, 'public', f), 'utf8');
         const b = fs.readFileSync(path.join(ROOT, 'extension/ui', f), 'utf8');
         assert.strictEqual(a, b, `${f} differs between public/ and extension/ui/`);

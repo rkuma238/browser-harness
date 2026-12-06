@@ -70,10 +70,28 @@ function renderMd(src) {
 
 // ------------------------------------------------- message DOM
 const messagesEl = $('messages');
-function addUserMsg(text) {
+function addUserMsg(text, atts = []) {
   const d = document.createElement('div');
   d.className = 'msg user';
   d.textContent = text;
+  if (atts.length) {
+    const wrap = document.createElement('div');
+    wrap.className = 'atts';
+    for (const a of atts) {
+      if (a.kind === 'image') {
+        const im = document.createElement('img');
+        im.src = a.dataUrl;
+        im.title = a.name;
+        wrap.appendChild(im);
+      } else {
+        const c = document.createElement('span');
+        c.className = 'filechip';
+        c.textContent = `📄 ${a.name}`;
+        wrap.appendChild(c);
+      }
+    }
+    d.appendChild(wrap);
+  }
   messagesEl.appendChild(d);
   scroll();
 }
@@ -176,13 +194,106 @@ function offerSaveButton(el, draft) {
   scroll();
 }
 
+// ------------------------------------------------- attachments
+let attachments = [];
+
+function readAsDataURL(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = () => rej(new Error('could not read ' + file.name));
+    r.readAsDataURL(file);
+  });
+}
+function readAsText(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result));
+    r.onerror = () => rej(new Error('could not read ' + file.name));
+    r.readAsText(file);
+  });
+}
+// shrink big images so vision calls stay affordable
+function downscale(dataUrl, maxPx) {
+  return new Promise((res) => {
+    const img = new Image();
+    img.onload = () => {
+      const long = Math.max(img.width, img.height);
+      if (long <= maxPx) return res(dataUrl);
+      const scale = maxPx / long;
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      res(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => res(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+async function addFiles(fileList) {
+  for (const file of Array.from(fileList || [])) {
+    const kind = ATT.classify(file.name, file.type);
+    if (file.size > ATT.MAX_FILE_BYTES) {
+      attachments.push({ kind: 'bad', name: file.name, size: file.size, note: 'too large (max ' + ATT.fmtSize(ATT.MAX_FILE_BYTES) + ')' });
+      continue;
+    }
+    try {
+      if (kind === 'image') {
+        const raw = await readAsDataURL(file);
+        const dataUrl = await downscale(raw, ATT.MAX_IMAGE_PX);
+        attachments.push({ kind: 'image', name: file.name, size: file.size, dataUrl });
+      } else if (kind === 'text') {
+        attachments.push({ kind: 'text', name: file.name, size: file.size, text: await readAsText(file) });
+      } else if (kind === 'pdf') {
+        attachments.push({ kind: 'bad', name: file.name, size: file.size, note: 'PDFs are not supported — export to text first' });
+      } else {
+        attachments.push({ kind: 'bad', name: file.name, size: file.size, note: 'unsupported file type' });
+      }
+    } catch (e) {
+      attachments.push({ kind: 'bad', name: file.name, size: file.size, note: e.message });
+    }
+  }
+  renderAttachBar();
+}
+
+function renderAttachBar() {
+  const bar = $('attachBar');
+  bar.innerHTML = '';
+  attachments.forEach((a, i) => {
+    const d = document.createElement('div');
+    d.className = 'att' + (a.kind === 'bad' ? ' bad' : '');
+    const thumb = a.kind === 'image' ? `<img src="${a.dataUrl}">` : '<span>📄</span>';
+    const note = a.kind === 'bad' ? `<span class="sz" style="color:#ff8a8a">${esc(a.note)}</span>` : `<span class="sz">${esc(ATT.fmtSize(a.size))}</span>`;
+    d.innerHTML = `${thumb}<span class="nm">${esc(a.name)}</span>${note}<span class="x">✕</span>`;
+    d.querySelector('.x').onclick = () => { attachments.splice(i, 1); renderAttachBar(); };
+    bar.appendChild(d);
+  });
+}
+
+$('attachBtn').onclick = () => $('fileInput').click();
+$('fileInput').onchange = async (e) => { await addFiles(e.target.files); e.target.value = ''; };
+$('input').addEventListener('paste', async (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) { e.preventDefault(); await addFiles(files); }
+});
+for (const ev of ['dragenter', 'dragover']) {
+  $('composer').addEventListener(ev, (e) => { e.preventDefault(); $('composer').classList.add('dragging'); });
+}
+for (const ev of ['dragleave', 'drop']) {
+  $('composer').addEventListener(ev, (e) => { e.preventDefault(); $('composer').classList.remove('dragging'); });
+}
+$('composer').addEventListener('drop', async (e) => { await addFiles(e.dataTransfer?.files); });
+
 // ------------------------------------------------- chat
 async function send() {
   const typed = $('input').value.trim();
-  if (!typed || abortCtrl) return;
+  const sending = attachments.filter(a => a.kind !== 'bad');
+  if ((!typed && !sending.length) || abortCtrl) return;
   $('input').value = '';
   $('slashMenu').style.display = 'none';
-  addUserMsg(typed);
+  addUserMsg(typed, sending);
 
   // /skill-name [message] — invoke a skill directly
   let text = typed;
@@ -195,7 +306,9 @@ async function send() {
       text = m[2].trim() || `Use the "${sk.id}" skill now and follow its instructions.`;
     }
   }
-  history.push({ role: 'user', content: text });
+  history.push({ role: 'user', content: ATT.buildContent(text, sending) });
+  attachments = [];
+  renderAttachBar();
 
   $('send').style.display = 'none';
   $('stop').style.display = '';
@@ -355,7 +468,7 @@ $('input').addEventListener('input', () => {
   }
   menu.style.display = 'block';
 });
-function newChat() { history = []; messagesEl.innerHTML = ''; $('sidebar').classList.remove('open'); }
+function newChat() { history = []; messagesEl.innerHTML = ''; attachments = []; renderAttachBar(); $('sidebar').classList.remove('open'); }
 $('newChat').onclick = newChat;
 $('panelNewChat').onclick = newChat;
 
