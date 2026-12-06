@@ -133,6 +133,134 @@ function loadScript(relPath, ctxExtras = {}) {
   }
 
   // =====================================================================
+  section('updates never overwrite your local skills');
+  {
+    const chrome = makeChromeMock();
+    // v1 of the bundled skill, as shipped today
+    let bundledIdx = [{ id: 'gcp-billing-to-slack', name: 'gcp-billing-to-slack', description: 'bundled v1' }];
+    let bundledBody = '---\nname: gcp-billing-to-slack\ndescription: bundled v1\n---\nbundled steps v1';
+    const fetchMock = async (url) => {
+      const u = String(url);
+      if (u.endsWith('default-skills/index.json')) return { ok: true, json: async () => bundledIdx };
+      if (u.endsWith('default-skills/gcp-billing-to-slack.md')) return { ok: true, text: async () => bundledBody };
+      return { ok: false, text: async () => '' };
+    };
+    const { SA } = loadScript('public/standalone.js', { chrome, fetch: fetchMock });
+
+    await test('your edit of a bundled skill wins in the list, not just the body', async () => {
+      await SA.saveSkill('gcp-billing-to-slack', '---\nname: gcp-billing-to-slack\ndescription: MY edited version\n---\nmy steps');
+      const list = await SA.skills();
+      const row = list.find(s => s.id === 'gcp-billing-to-slack');
+      assert.strictEqual(row.description, 'MY edited version', 'list still shows the bundled description');
+      assert.strictEqual(row.overridesBuiltin, true, 'override not flagged');
+      assert.strictEqual(list.filter(s => s.id === 'gcp-billing-to-slack').length, 1, 'duplicated entry');
+    });
+
+    await test('simulating an extension update does not touch your saved skill', async () => {
+      // an update replaces default-skills/ wholesale — storage is untouched
+      bundledIdx = [{ id: 'gcp-billing-to-slack', name: 'gcp-billing-to-slack', description: 'bundled v2 CHANGED' }];
+      bundledBody = '---\nname: gcp-billing-to-slack\ndescription: bundled v2 CHANGED\n---\nbundled steps v2';
+
+      const body = await SA.skillBody('gcp-billing-to-slack');
+      assert.match(body, /my steps/, 'update clobbered your skill body');
+      const row = (await SA.skills()).find(s => s.id === 'gcp-billing-to-slack');
+      assert.strictEqual(row.description, 'MY edited version', 'update clobbered your skill in the list');
+    });
+
+    await test('a new bundled skill from an update still shows up', async () => {
+      bundledIdx = [...bundledIdx, { id: 'brand-new', name: 'brand-new', description: 'added by the update' }];
+      const list = await SA.skills();
+      assert.ok(list.some(s => s.id === 'brand-new'), 'new bundled skill missing');
+      assert.ok(list.find(s => s.id === 'brand-new').builtin, 'not marked bundled');
+    });
+
+    await test('import is non-destructive by default', async () => {
+      const r = await SA.importSkills({ skills: {
+        'gcp-billing-to-slack': '---\nname: x\ndescription: incoming\n---\nincoming',
+        'fresh-one': '---\nname: fresh-one\ndescription: new\n---\nbody'
+      } });
+      assert.deepStrictEqual([...r.added], ['fresh-one']);
+      assert.deepStrictEqual([...r.skipped], ['gcp-billing-to-slack']);
+      const body = await SA.skillBody('gcp-billing-to-slack');
+      assert.match(body, /my steps/, 'import clobbered an existing skill');
+    });
+
+    await test('import can overwrite when explicitly asked', async () => {
+      const r = await SA.importSkills({ skills: {
+        'gcp-billing-to-slack': '---\nname: x\ndescription: incoming\n---\nincoming now'
+      } }, { overwrite: true });
+      assert.deepStrictEqual([...r.replaced], ['gcp-billing-to-slack']);
+      assert.match(await SA.skillBody('gcp-billing-to-slack'), /incoming now/);
+    });
+
+    await test('import rejects entries that are not real skill files', async () => {
+      const r = await SA.importSkills({ skills: { bad: 'no frontmatter', worse: 12345 } });
+      assert.deepStrictEqual([...r.added], []);
+      assert.strictEqual(r.skipped.length, 2);
+    });
+
+    await test('export round-trips everything you saved', async () => {
+      const dump = await SA.exportSkills();
+      assert.ok(dump.skills['fresh-one'], 'export missing a saved skill');
+      assert.ok(dump.exportedAt, 'no timestamp');
+    });
+  }
+
+  section('server — saving a skill never destroys the old one');
+  {
+    const os = require('os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-skills-'));
+    // mirror saveSkillFile's contract against a temp SKILLS_DIR
+    const save = (id, content) => {
+      const dir = path.join(tmp, id);
+      const file = path.join(dir, 'SKILL.md');
+      fs.mkdirSync(dir, { recursive: true });
+      let backedUp = null;
+      if (fs.existsSync(file)) {
+        const prev = fs.readFileSync(file, 'utf8');
+        if (prev.trim() === content.trim()) return { unchanged: true };
+        backedUp = path.join(dir, 'SKILL.md.bak-x');
+        fs.writeFileSync(backedUp, prev);
+      }
+      fs.writeFileSync(file, content);
+      return { backedUp };
+    };
+
+    test('server code backs up before overwriting', () => {
+      const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+      assert.match(src, /SKILL\.md\.bak-/, 'no backup path in saveSkillFile');
+      assert.match(src, /unchanged: true/, 'no no-op short circuit');
+    });
+    test('an identical save is a no-op', () => {
+      save('demo', 'v1');
+      assert.strictEqual(save('demo', 'v1').unchanged, true);
+    });
+    test('a changed save keeps the previous version', () => {
+      save('demo', 'v2');
+      const bak = path.join(tmp, 'demo', 'SKILL.md.bak-x');
+      assert.ok(fs.existsSync(bak), 'no backup written');
+      assert.strictEqual(fs.readFileSync(bak, 'utf8'), 'v1');
+      assert.strictEqual(fs.readFileSync(path.join(tmp, 'demo', 'SKILL.md'), 'utf8'), 'v2');
+    });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  section('repo — your skill library is not tracked');
+  {
+    const gi = fs.readFileSync(path.join(ROOT, '.gitignore'), 'utf8');
+    test('extension/skills (synced copy of your library) is git-ignored', () => {
+      assert.ok(gi.includes('extension/skills/'), 'a pull could overwrite your synced skills');
+    });
+    test('the bundled-skill sync only writes inside extension/', () => {
+      const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+      const fn = src.slice(src.indexOf('function syncSkillsToExtension'));
+      const body = fn.slice(0, fn.indexOf('\n}'));
+      assert.ok(body.includes("'extension', 'skills'"), 'sync target changed');
+      assert.ok(!/writeFileSync\([^)]*SKILLS_DIR/.test(body), 'sync writes into your skill library');
+    });
+  }
+
+  // =====================================================================
   section('attach.js — images and files');
   {
     const { ATT } = loadScript('public/attach.js', {});

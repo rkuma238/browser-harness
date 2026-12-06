@@ -129,7 +129,7 @@ Treat it as a power tool: review what you schedule, and don't point it at anythi
 npm test
 ```
 
-82 unit tests, no network and no browser: `chrome.*` and `fetch` are mocked. They cover attachment classification and payload building, the standalone agent loop (tool calling, page context, error paths), skills, schedules, run history, the scheduler's due-logic, that every `chrome.scripting` argument stays serializable, that the manifest declares every permission the code uses and references no missing files, and that no credentials or private identifiers are committed.
+94 unit tests, no network and no browser: `chrome.*` and `fetch` are mocked. They cover that updates never overwrite local skills, attachment classification and payload building, the standalone agent loop (tool calling, page context, error paths), skills, schedules, run history, the scheduler's due-logic, that every `chrome.scripting` argument stays serializable, that the manifest declares every permission the code uses and references no missing files, and that no credentials or private identifiers are committed.
 
 ## Example skills
 
@@ -140,6 +140,33 @@ npm test
 | [`gcp-billing-to-slack`](skills/gcp-billing-to-slack/SKILL.md) | capture a Google Cloud billing report for a project — optionally filtered to a label key and value prefix — and post the chart plus a summary to a Slack channel |
 
 Install one by copying its folder into `~/.claude/skills/` (server mode), or let the agent save it into the extension from chat (standalone). `extension/default-skills/` ships the same skills with the plugin so standalone mode has them out of the box.
+
+## What an update changes (and what it never touches)
+
+Pulling a new version is non-destructive by design.
+
+| | Safe across updates? |
+|---|---|
+| `~/.claude/skills/` — your skill library (server mode) | ✓ outside the repo; git cannot reach it |
+| `chrome.storage` — skills, schedules, run history, settings (standalone) | ✓ survives extension reloads and updates |
+| `config.json` — keys, endpoints, schedules | ✓ git-ignored; only `config.example.json` is tracked |
+| `extension/skills/` — synced copy of your library | ✓ git-ignored |
+| `extension/default-skills/` — skills bundled with the plugin | ✗ replaced by an update |
+
+The last row is the only one an update rewrites, and it cannot cost you anything:
+**a skill you have saved always overrides the bundled copy of the same name**, in the
+list and in what the agent loads. Overridden entries are tagged `(yours)` in the sidebar.
+So edit bundled skills through chat — never by editing files in `default-skills/`, since
+those are the ones a pull replaces.
+
+In server mode, saving over an existing skill writes a timestamped
+`SKILL.md.bak-<when>` next to it first, and an identical save is a no-op.
+
+**Backups.** The Skills section has **⤓ Export** (downloads everything you've saved as
+JSON) and **⤒ Import** (merges it back). Import never deletes, and skips anything that
+already exists unless you confirm overwriting. Worth exporting before you move machines:
+loading the extension from a *different folder* gives it a new Chrome extension id and
+therefore fresh storage.
 
 ## Layout
 

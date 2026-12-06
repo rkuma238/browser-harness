@@ -66,6 +66,11 @@
 
     <section id="skillsSection">
       <h3>Skills <span id="skillCount" class="muted"></span></h3>
+      <div class="row" style="margin-bottom:6px">
+        <button id="exportSkills" class="btn subtle" style="flex:1;margin:0" title="Download all your saved skills as JSON">⤓ Export</button>
+        <button id="importSkills" class="btn subtle" style="flex:1;margin:0" title="Merge a skills export back in (never deletes)">⤒ Import</button>
+      </div>
+      <input type="file" id="skillsFile" accept="application/json,.json" style="display:none">
       <input id="skillFilter" placeholder="filter skills…">
       <div id="skillList"></div>
     </section>

@@ -115,9 +115,21 @@ function saveSkillFile(rawId, content) {
     return { error: 'content must be a full SKILL.md starting with --- frontmatter (name:, description:)' };
   }
   const dir = path.join(SKILLS_DIR, id);
+  const file = path.join(dir, 'SKILL.md');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'SKILL.md'), content);
-  return { ok: true, id, path: path.join(dir, 'SKILL.md') };
+
+  // Never destroy an existing skill silently: keep a timestamped backup first.
+  let backedUp = null;
+  if (fs.existsSync(file)) {
+    const prev = fs.readFileSync(file, 'utf8');
+    if (prev.trim() === String(content).trim()) {
+      return { ok: true, id, path: file, unchanged: true };
+    }
+    backedUp = path.join(dir, `SKILL.md.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+    fs.writeFileSync(backedUp, prev);
+  }
+  fs.writeFileSync(file, content);
+  return { ok: true, id, path: file, backedUp };
 }
 
 function readSkill(id) {
@@ -741,6 +753,12 @@ app.get('/api/status', (req, res) => {
 });
 
 app.get('/api/skills', (req, res) => res.json(listSkills()));
+
+app.get('/api/skills/:id', (req, res) => {
+  const body = readSkill(req.params.id);
+  if (!body) return res.status(404).send('no such skill');
+  res.type('text/plain').send(body);
+});
 
 app.post('/api/skills/save', (req, res) => {
   const { id, content } = req.body || {};

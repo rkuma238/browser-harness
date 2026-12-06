@@ -25,20 +25,48 @@ const SA = {
     return r.result;
   },
 
-  // --- skills: bundled defaults + anything saved from chat
+  // --- skills: bundled defaults, with YOUR saved skills always taking precedence.
+  // Updating the extension replaces default-skills/ but never chrome.storage,
+  // so anything you saved or edited survives and still wins over the bundled copy.
   async skills() {
-    const out = [];
+    const bundled = [];
     try {
       const idx = await fetch(chrome.runtime.getURL('default-skills/index.json')).then(r => r.json());
-      for (const s of idx) out.push({ ...s, builtin: true });
+      for (const s of idx) bundled.push({ ...s, builtin: true });
     } catch { /* no bundled skills */ }
+
     const { skills = {} } = await chrome.storage.local.get('skills');
-    for (const [id, body] of Object.entries(skills)) {
-      if (out.some(s => s.id === id)) continue;
+    const mine = Object.entries(skills).map(([id, body]) => {
       const m = body.match(/^description:\s*(.+)$/m);
-      out.push({ id, name: id, description: m ? m[1].trim() : '' });
+      return { id, name: id, description: m ? m[1].trim() : '', builtin: false };
+    });
+
+    const byId = new Map(bundled.map(s => [s.id, s]));
+    for (const s of mine) {
+      // a saved skill overrides the bundled one of the same id, and says so
+      byId.set(s.id, byId.has(s.id) ? { ...s, overridesBuiltin: true } : s);
     }
-    return out.sort((a, b) => a.id.localeCompare(b.id));
+    return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+  },
+
+  // Everything you have saved locally, for backup / moving to another machine.
+  async exportSkills() {
+    const { skills = {} } = await chrome.storage.local.get('skills');
+    return { exportedAt: new Date().toISOString(), skills };
+  },
+  // Merge an export back in. Never deletes; by default never clobbers either.
+  async importSkills(payload, { overwrite = false } = {}) {
+    const incoming = (payload && payload.skills) || {};
+    const { skills = {} } = await chrome.storage.local.get('skills');
+    const added = [], skipped = [], replaced = [];
+    for (const [id, body] of Object.entries(incoming)) {
+      if (typeof body !== 'string' || !body.trimStart().startsWith('---')) { skipped.push(id); continue; }
+      if (skills[id] && !overwrite) { skipped.push(id); continue; }
+      if (skills[id]) replaced.push(id); else added.push(id);
+      skills[id] = body;
+    }
+    await chrome.storage.local.set({ skills });
+    return { added, replaced, skipped };
   },
   async skillBody(id) {
     const { skills = {} } = await chrome.storage.local.get('skills');

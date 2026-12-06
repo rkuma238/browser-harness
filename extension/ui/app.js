@@ -752,12 +752,75 @@ function renderSkills() {
       localStorage.setItem('skills', JSON.stringify([...enabledSkills]));
     };
     const txt = document.createElement('div');
-    txt.innerHTML = `<div class="sname">${esc(s.id)}</div><div class="sdesc">${esc(s.description || '')}</div>`;
+    const tag = s.overridesBuiltin
+      ? ' <span class="muted" title="your saved version overrides the bundled one">(yours)</span>'
+      : (s.builtin ? ' <span class="muted" title="ships with the extension">(bundled)</span>' : '');
+    txt.innerHTML = `<div class="sname">${esc(s.id)}${tag}</div><div class="sdesc">${esc(s.description || '')}</div>`;
     label.append(cb, txt);
     list.appendChild(label);
   }
 }
 $('skillFilter').addEventListener('input', renderSkills);
+
+// --- skills backup: export downloads everything you've saved, import merges it back
+$('exportSkills').onclick = async () => {
+  let payload;
+  if (STANDALONE) {
+    payload = await window.SA.exportSkills();
+  } else {
+    const list = await fetch(BASE + '/api/skills').then(r => r.json());
+    const skills = {};
+    for (const s of list) {
+      const body = await fetch(BASE + '/api/skills/' + encodeURIComponent(s.id)).then(r => r.ok ? r.text() : null).catch(() => null);
+      if (body) skills[s.id] = body;
+    }
+    payload = { exportedAt: new Date().toISOString(), skills };
+  }
+  const n = Object.keys(payload.skills || {}).length;
+  if (!n) return alert('No saved skills to export yet.');
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `harness-skills-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+$('importSkills').onclick = () => $('skillsFile').click();
+$('skillsFile').onchange = async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  let payload;
+  try { payload = JSON.parse(await file.text()); }
+  catch { return alert('That file is not valid JSON.'); }
+  const incoming = Object.keys(payload.skills || {});
+  if (!incoming.length) return alert('No skills found in that file.');
+
+  if (STANDALONE) {
+    let r = await window.SA.importSkills(payload);          // non-destructive first
+    if (r.skipped.length) {
+      const ok = confirm(
+        `Imported ${r.added.length} new skill(s).\n\n` +
+        `${r.skipped.length} already exist and were NOT changed:\n  ${r.skipped.join(', ')}\n\n` +
+        `Overwrite those with the imported versions?`
+      );
+      if (ok) r = await window.SA.importSkills(payload, { overwrite: true });
+    }
+    alert(`Done. added: ${r.added.length}, replaced: ${r.replaced.length}, left alone: ${r.skipped.length}`);
+  } else {
+    let added = 0, failed = 0;
+    for (const [id, body] of Object.entries(payload.skills)) {
+      const res = await fetch(BASE + '/api/skills/save', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, content: body })
+      });
+      res.ok ? added++ : failed++;
+    }
+    alert(`Imported ${added} skill(s)${failed ? `, ${failed} failed` : ''}. Existing files were backed up as SKILL.md.bak-*`);
+  }
+  loadSkills();
+};
 $('toSkill').onclick = () => {
   if (abortCtrl) return;
   if (!history.length) {
