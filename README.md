@@ -24,7 +24,21 @@ Everything runs on your machine. The only outbound traffic is to the LLM endpoin
 3. Click the extension icon to open the side panel
 4. In **Standalone mode** in the sidebar, enter a base URL (e.g. `https://openrouter.ai/api/v1`), your API key and a model id → **Save**
 
-You get: chat, control of your real Chrome (read/click/fill/screenshot/search tabs), active-page context, skills (bundled + ones you create in chat, stored in the extension), and `/slash` invocation. Settings and skills live in `chrome.storage.local`.
+Standalone gives you the full feature set:
+
+| Feature | How it works without a server |
+|---|---|
+| Chat with tool use | the panel calls your endpoint directly and streams the reply |
+| Control of your real Chrome | list/search/read/click/fill/type/screenshot/close tabs |
+| Active-page context | the page you're on is passed in as fenced data |
+| Skills | bundled `default-skills/` plus any you create in chat, in `chrome.storage.local` |
+| `/slash` commands | same autocomplete, backed by extension storage |
+| **Schedules** | the service worker runs them on a `chrome.alarms` tick, even with the panel closed |
+| **Run history** | every run is recorded and shown in the 📋 Logs dashboard |
+
+Only isolated Playwright browsers and the `~/.claude/skills` file library need the server.
+
+Useful URL flags on the panel page: `?standalone=1` forces standalone even when a server is running, `?sidebar=1` restores a hidden sidebar, `?logs=1` opens run history, `?reload=1` reloads the extension after you edit it.
 
 **B — With the local server.** Adds isolated Playwright browsers, your whole `~/.claude/skills` library, scheduling, and the run-history dashboard. The extension detects the server automatically and uses it when present.
 
@@ -92,6 +106,14 @@ This gives a language model access to a browser holding your live sessions. Guar
 - The scripted report refuses to report a capture it can't verify (signed out, access denied, or an unconfirmed filter) rather than posting a wrong number.
 
 Treat it as a power tool: review what you schedule, and don't point it at anything you wouldn't hand to an assistant.
+
+## Tests
+
+```bash
+npm test
+```
+
+66 unit tests, no network and no browser: `chrome.*` and `fetch` are mocked. They cover the standalone agent loop (tool calling, page context, error paths), skills, schedules, run history, the scheduler's due-logic, that every `chrome.scripting` argument stays serializable, that the manifest declares every permission the code uses, and that no credentials or private identifiers are committed.
 
 ## Example skills
 

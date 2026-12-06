@@ -1,21 +1,32 @@
 // browser-harness chat UI
 const $ = (id) => document.getElementById(id);
 const BASE = location.origin.startsWith('chrome-extension') ? 'http://localhost:3456' : '';
+// Dev convenience: ?reload=1 reloads the whole extension (manifest + service worker).
+// Extension pages are re-read from disk on every load, so this is the one reliable way
+// to pick up background/manifest changes without hand-clicking Reload on chrome://extensions.
+if (new URLSearchParams(location.search).get('reload') === '1' && globalThis.chrome?.runtime?.reload) {
+  document.title = 'reloading extension…';
+  chrome.runtime.reload();
+}
+
 // standalone = extension running with no local server (window.SA comes from standalone.js)
 let STANDALONE = false;
 async function detectMode() {
-  try {
-    const r = await fetch(BASE + '/api/status', { signal: AbortSignal.timeout(2500) });
-    STANDALONE = !r.ok && !!window.SA;
-  } catch {
-    STANDALONE = !!window.SA;
+  // ?standalone=1 (or the saved preference) forces extension-only mode even if a server is up
+  const forced = new URLSearchParams(location.search).get('standalone');
+  if (forced !== null) localStorage.setItem('forceStandalone', forced === '1' ? '1' : '0');
+  if (localStorage.getItem('forceStandalone') === '1' && window.SA) {
+    STANDALONE = true;
+  } else {
+    try {
+      const r = await fetch(BASE + '/api/status', { signal: AbortSignal.timeout(2500) });
+      STANDALONE = !r.ok && !!window.SA;
+    } catch {
+      STANDALONE = !!window.SA;
+    }
   }
   document.getElementById('saBox').style.display = STANDALONE ? '' : 'none';
   document.getElementById('serverBox').style.display = STANDALONE ? 'none' : '';
-  for (const id of ['schedulesBox', 'logsBox']) {
-    const el = document.getElementById(id);
-    if (el) el.style.display = STANDALONE ? 'none' : '';
-  }
   return STANDALONE;
 }
 
@@ -359,7 +370,10 @@ $('gear').onclick = () => {
   if (matchMedia('(max-width: 640px)').matches) $('sidebar').classList.toggle('open');
   else setSidebarHidden(false);
 };
-if (localStorage.getItem('sidebarHidden') === '1') setSidebarHidden(true);
+// ?sidebar=1 / ?sidebar=0 overrides the saved preference (recovery if you hide it and want it back)
+const sidebarParam = new URLSearchParams(location.search).get('sidebar');
+if (sidebarParam !== null) setSidebarHidden(sidebarParam === '0');
+else if (localStorage.getItem('sidebarHidden') === '1') setSidebarHidden(true);
 
 // page-context preference
 $('useCtx').checked = localStorage.getItem('useCtx') !== '0';
@@ -442,7 +456,9 @@ $('addEp').onclick = async () => {
 
 // ------------------------------------------------- schedules
 async function loadSchedules() {
-  const list = await fetch(BASE + '/api/schedules').then(r => r.json());
+  const list = STANDALONE
+    ? await window.SA.schedules()
+    : await fetch(BASE + '/api/schedules').then(r => r.json());
   const el = $('schedList');
   if (!list.length) { el.textContent = 'none yet'; return; }
   el.innerHTML = '';
@@ -454,6 +470,7 @@ async function loadSchedules() {
     cb.type = 'checkbox'; cb.checked = !!s.enabled; cb.style.width = 'auto';
     cb.title = 'enabled';
     cb.onchange = async () => {
+      if (STANDALONE) { await window.SA.toggleSchedule(s.name, cb.checked); return; }
       await fetch(BASE + '/api/schedules/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: s.name, enabled: cb.checked }) });
     };
     const label = document.createElement('span');
@@ -464,8 +481,12 @@ async function loadSchedules() {
     run.className = 'btn subtle'; run.textContent = '▶'; run.title = 'run now'; run.style.margin = '0';
     run.onclick = async () => {
       run.textContent = '…';
-      await fetch(BASE + '/api/schedules/run-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: s.name }) });
-      setTimeout(() => { run.textContent = '▶'; }, 1500);
+      try {
+        if (STANDALONE) await window.SA.runScheduleNow(s.name);
+        else await fetch(BASE + '/api/schedules/run-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: s.name }) });
+      } catch (e) { addError(e.message); }
+      run.textContent = '▶';
+      if ($('logsModal').classList.contains('open')) loadRuns();
     };
     const logs = document.createElement('button');
     logs.className = 'btn subtle'; logs.textContent = '📋'; logs.title = 'run history for this schedule'; logs.style.margin = '0';
@@ -473,7 +494,8 @@ async function loadSchedules() {
     const del = document.createElement('button');
     del.className = 'btn subtle'; del.textContent = '✕'; del.title = 'delete'; del.style.margin = '0';
     del.onclick = async () => {
-      await fetch(BASE + '/api/schedules', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: s.name }) });
+      if (STANDALONE) await window.SA.deleteSchedule(s.name);
+      else await fetch(BASE + '/api/schedules', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: s.name }) });
       loadSchedules();
     };
     row.append(cb, label, run, logs, del);
@@ -485,11 +507,15 @@ $('addSched').onclick = async () => {
   const time = $('schedTime').value;
   const prompt = $('schedPrompt').value.trim();
   if (!name || !prompt) return alert('name and prompt required');
-  const r = await fetch(BASE + '/api/schedules', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, time, prompt, skills: [...$('schedSkills').selectedOptions].map(o => o.value), model: $('modelSelect').value })
-  });
-  if (!r.ok) return alert((await r.json()).error || 'failed');
+  const entry = { name, time, prompt, skills: [...$('schedSkills').selectedOptions].map(o => o.value), model: $('modelSelect').value };
+  if (STANDALONE) {
+    await window.SA.saveSchedule(entry);
+  } else {
+    const r = await fetch(BASE + '/api/schedules', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entry)
+    });
+    if (!r.ok) return alert((await r.json()).error || 'failed');
+  }
   $('schedName').value = $('schedPrompt').value = '';
   $('schedAdd').open = false;
   loadSchedules();
@@ -511,7 +537,9 @@ async function openLogs(name) {
   await loadRuns();
 }
 async function loadRuns() {
-  const all = await fetch(BASE + '/api/runs').then(r => r.json()).catch(() => []);
+  const all = STANDALONE
+    ? await window.SA.runs()
+    : await fetch(BASE + '/api/runs').then(r => r.json()).catch(() => []);
   const runs = runFilter ? all.filter(r => r.name === runFilter) : all;
   $('logsSub').textContent = `${runs.length} run${runs.length === 1 ? '' : 's'}`;
   const list = $('runList');
@@ -540,7 +568,9 @@ async function loadRuns() {
 async function showRun(file) {
   const d = $('runDetail');
   d.innerHTML = '<span class="muted">loading…</span>';
-  const r = await fetch(BASE + '/api/runs/' + encodeURIComponent(file)).then(x => x.json()).catch(() => null);
+  const r = STANDALONE
+    ? await window.SA.run(file)
+    : await fetch(BASE + '/api/runs/' + encodeURIComponent(file)).then(x => x.json()).catch(() => null);
   if (!r) { d.innerHTML = '<span class="err">could not load run</span>'; return; }
   const parts = [];
   parts.push(`<div><span class="badge ${esc(r.status)}">${esc(r.status)}</span> <b>${esc(r.name)}</b>
@@ -658,6 +688,8 @@ $('saSave').onclick = async () => {
 
 (async () => {
   await detectMode();
+  // ?logs=1 opens the run-history dashboard straight away
+  if (new URLSearchParams(location.search).get('logs') === '1') setTimeout(() => openLogs(null), 400);
   if (STANDALONE) {
     const s = await window.SA.settings();
     $('saBase').value = s.baseUrl;
@@ -666,6 +698,7 @@ $('saSave').onclick = async () => {
     const sel = $('modelSelect');
     sel.innerHTML = `<option>${s.model}</option>`;
     await loadSkills();
+    await loadSchedules();
     refreshStatus();
   } else {
     loadModels(); loadSkills(); loadEndpoints(); loadSchedules(); refreshStatus();

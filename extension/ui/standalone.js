@@ -52,6 +52,58 @@ const SA = {
     await chrome.storage.local.set({ skills });
   },
 
+  // --- schedules (executed by the service worker on a chrome.alarms tick)
+  async schedules() {
+    const { schedules = [] } = await chrome.storage.local.get('schedules');
+    return schedules;
+  },
+  async saveSchedule(entry) {
+    const schedules = await this.schedules();
+    const i = schedules.findIndex(s => s.name === entry.name);
+    if (i >= 0) schedules[i] = { ...schedules[i], ...entry };
+    else schedules.push({ ...entry, enabled: true });
+    await chrome.storage.local.set({ schedules });
+    return schedules;
+  },
+  async toggleSchedule(name, enabled) {
+    const schedules = await this.schedules();
+    const s = schedules.find(x => x.name === name);
+    if (s) { s.enabled = !!enabled; await chrome.storage.local.set({ schedules }); }
+    return schedules;
+  },
+  async deleteSchedule(name) {
+    const schedules = (await this.schedules()).filter(s => s.name !== name);
+    await chrome.storage.local.set({ schedules });
+    return schedules;
+  },
+  async runScheduleNow(name) {
+    const s = (await this.schedules()).find(x => x.name === name);
+    if (!s) throw new Error(`no schedule "${name}"`);
+    const r = await chrome.runtime.sendMessage({ runSchedule: s, trigger: 'manual' });
+    if (!r || !r.ok) throw new Error(r?.error || 'run failed');
+    return r.result;
+  },
+
+  // --- run history
+  async runs() {
+    const { runs = [] } = await chrome.storage.local.get('runs');
+    return runs.map(r => ({
+      file: r.id, name: r.name, trigger: r.trigger, startedAt: r.startedAt,
+      status: r.status, durationMs: r.durationMs,
+      tools: (r.steps || []).filter(s => s.kind === 'tool').length,
+      error: r.error, preview: (r.reply || '').replace(/\s+/g, ' ').slice(0, 130)
+    }));
+  },
+  async run(id) {
+    const { runs = [] } = await chrome.storage.local.get('runs');
+    return runs.find(r => r.id === id) || null;
+  },
+  async saveRun(rec) {
+    const { runs = [] } = await chrome.storage.local.get('runs');
+    runs.unshift(rec);
+    await chrome.storage.local.set({ runs: runs.slice(0, 50) });
+  },
+
   TOOLS: [
     { type: 'function', function: { name: 'chrome_list_tabs', description: 'List the open tabs in this Chrome.', parameters: { type: 'object', properties: {}, required: [] } } },
     { type: 'function', function: { name: 'chrome_find_tabs', description: 'Search open tabs by keyword in title/URL. Use when the user refers to another tab they have open.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } },
