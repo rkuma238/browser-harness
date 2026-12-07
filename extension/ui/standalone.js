@@ -197,6 +197,17 @@ const SA = {
     const { runs = [] } = await chrome.storage.local.get('runs');
     return runs.find(r => r.id === id) || null;
   },
+  async clearRuns() {
+    const { runs = [] } = await chrome.storage.local.get('runs');
+    await chrome.storage.local.set({ runs: [] });
+    return { ok: true, removed: runs.length };
+  },
+  async deleteRun(id) {
+    const { runs = [] } = await chrome.storage.local.get('runs');
+    const next = runs.filter(r => r.id !== id);
+    await chrome.storage.local.set({ runs: next });
+    return { ok: true, removed: runs.length - next.length };
+  },
   async saveRun(rec) {
     const { runs = [] } = await chrome.storage.local.get('runs');
     runs.unshift(rec);

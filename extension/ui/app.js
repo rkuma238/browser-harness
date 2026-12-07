@@ -673,6 +673,15 @@ async function loadRuns() {
       row.classList.add('sel');
       showRun(r.file);
     };
+    const del = document.createElement('button');
+    del.className = 'run-del';
+    del.textContent = '✕';
+    del.title = 'delete this run';
+    del.onclick = async (e) => {
+      e.stopPropagation();
+      await deleteRun(r.file);
+    };
+    row.appendChild(del);
     list.appendChild(row);
   }
   list.firstChild.classList.add('sel');
@@ -710,6 +719,33 @@ async function showRun(file) {
   d.innerHTML = parts.join('');
   d.scrollTop = 0;
 }
+async function deleteRun(id) {
+  if (STANDALONE) await window.SA.deleteRun(id);
+  else await fetch(BASE + '/api/runs/' + encodeURIComponent(id), { method: 'DELETE' });
+  loadRuns();
+}
+
+$('logsClear').onclick = async () => {
+  const n = (STANDALONE ? await window.SA.runs() : await fetch(BASE + '/api/runs').then(r => r.json())).length;
+  if (!n) return alert('No run history to clear.');
+  const scope = runFilter ? `all ${n} run(s) shown for "${runFilter}"` : `all ${n} run(s)`;
+  if (!confirm(`Delete ${scope}?\n\nThis cannot be undone — run history is a record, not a backup.`)) return;
+  if (runFilter) {
+    const rows = (STANDALONE ? await window.SA.runs() : await fetch(BASE + '/api/runs').then(r => r.json()))
+      .filter(r => r.name === runFilter);
+    for (const r of rows) {
+      if (STANDALONE) await window.SA.deleteRun(r.file);
+      else await fetch(BASE + '/api/runs/' + encodeURIComponent(r.file), { method: 'DELETE' });
+    }
+  } else if (STANDALONE) {
+    await window.SA.clearRuns();
+  } else {
+    await fetch(BASE + '/api/runs', { method: 'DELETE' });
+  }
+  $('runDetail').innerHTML = '';
+  loadRuns();
+};
+
 $('openLogs').onclick = () => openLogs(null);
 $('logsClose').onclick = () => $('logsModal').classList.remove('open');
 $('logsRefresh').onclick = loadRuns;

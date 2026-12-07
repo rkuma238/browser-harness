@@ -344,6 +344,56 @@ function loadScript(relPath, ctxExtras = {}) {
     });
   }
 
+  section('clearing run history');
+  {
+    const chrome = makeChromeMock();
+    const { SA } = loadScript('public/standalone.js', { chrome, fetch: async () => ({ ok: false }) });
+    const mk = (id, name) => ({ id, name, trigger: 'schedule', startedAt: '2026-12-07T09:00:00.000Z',
+                                status: 'ok', durationMs: 1, steps: [], reply: '' });
+
+    await test('deleting one run leaves the others', async () => {
+      for (const r of [mk('a', 'one'), mk('b', 'two'), mk('c', 'one')]) await SA.saveRun(r);
+      assert.strictEqual((await SA.runs()).length, 3);
+      const res = await SA.deleteRun('b');
+      assert.strictEqual(res.removed, 1);
+      const left = (await SA.runs()).map(r => r.file).sort();
+      assert.deepStrictEqual([...left], ['a', 'c']);
+    });
+
+    await test('deleting a run that is already gone is harmless', async () => {
+      const res = await SA.deleteRun('does-not-exist');
+      assert.strictEqual(res.removed, 0);
+      assert.strictEqual((await SA.runs()).length, 2);
+    });
+
+    await test('clearing removes everything and reports the count', async () => {
+      const res = await SA.clearRuns();
+      assert.strictEqual(res.removed, 2);
+      assert.strictEqual((await SA.runs()).length, 0);
+    });
+
+    await test('clearing an empty history is a no-op, not an error', async () => {
+      const res = await SA.clearRuns();
+      assert.strictEqual(res.removed, 0);
+    });
+
+    await test('history still records normally after a clear', async () => {
+      await SA.saveRun(mk('d', 'after'));
+      assert.strictEqual((await SA.runs()).length, 1);
+    });
+
+    test('server exposes clear-all and delete-one routes', () => {
+      const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+      assert.match(src, /app\.delete\('\/api\/runs'/, 'no clear-all route');
+      assert.match(src, /app\.delete\('\/api\/runs\/:file'/, 'no delete-one route');
+    });
+    test('clearing logs cannot escape the runs directory', () => {
+      const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+      const fn = src.slice(src.indexOf("app.delete('/api/runs/:file'"));
+      assert.match(fn.slice(0, 400), /path\.basename/, 'filename not sanitised');
+    });
+  }
+
   section('effort levels');
   {
     const chrome = makeChromeMock();

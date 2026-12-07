@@ -1184,6 +1184,28 @@ function listRuns(limit = 60) {
 
 app.get('/api/runs', (req, res) => res.json(listRuns()));
 
+// Clear run history. Logs are a record of what happened, not data to protect —
+// deleting is the whole point, so these remove rather than archive. Confirm in the UI.
+app.delete('/api/runs', (req, res) => {
+  let removed = 0;
+  try {
+    for (const f of fs.readdirSync(RUNS_DIR)) {
+      if (f.endsWith('.json')) { fs.unlinkSync(path.join(RUNS_DIR, f)); removed++; }
+    }
+  } catch (e) {
+    return res.status(500).json({ error: e.message });
+  }
+  res.json({ ok: true, removed });
+});
+
+app.delete('/api/runs/:file', (req, res) => {
+  const f = path.basename(req.params.file);
+  const p = path.join(RUNS_DIR, f);
+  if (!fs.existsSync(p)) return res.status(404).json({ error: 'no such run' });
+  fs.unlinkSync(p);
+  res.json({ ok: true, removed: 1 });
+});
+
 app.get('/api/runs/:file', (req, res) => {
   const f = path.basename(req.params.file);
   const p = path.join(RUNS_DIR, f);
