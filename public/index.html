@@ -37,11 +37,21 @@
     <section>
       <h3>Model</h3>
       <select id="modelSelect"></select>
+      <button id="browseModels" class="btn wide" style="margin-top:6px">🔎 Browse provider models</button>
       <div class="row">
         <input id="newModel" placeholder="add model id, e.g. qwen/qwen-2.5-72b-instruct">
         <button id="addModel" class="btn">Add</button>
       </div>
       <button id="removeModel" class="btn subtle wide">Remove selected model</button>
+
+      <h3 style="margin-top:12px">Effort</h3>
+      <select id="effortSelect">
+        <option value="low">low — quick answers, few tool calls</option>
+        <option value="medium">medium — balanced (default)</option>
+        <option value="high">high — more reasoning, more steps</option>
+        <option value="ultra">ultra — maximum reasoning and steps</option>
+      </select>
+      <div id="effortNote" class="status muted" style="margin-top:4px"></div>
     </section>
 
     <section>
@@ -111,6 +121,36 @@
     </div>
   </div>
 </div>
+<div id="modelModal" class="modal">
+  <div class="modal-card" style="height:min(640px,86vh);width:min(760px,94vw)">
+    <div class="modal-head">
+      <b>Provider models</b>
+      <span class="muted" id="modelSub"></span>
+      <button id="modelRefresh" class="btn subtle" style="margin:0">⟳</button>
+      <button id="modelClose" class="btn subtle" style="margin:0">✕</button>
+    </div>
+    <div style="padding:10px 14px 0"><input id="modelFilter" placeholder="filter models… (e.g. gemini, claude, free)"></div>
+    <div class="modal-body" style="display:block;padding:10px 14px 14px;overflow-y:auto">
+      <div id="modelList"></div>
+    </div>
+  </div>
+</div>
+
+<div id="skillModal" class="modal">
+  <div class="modal-card" style="height:min(680px,88vh);width:min(860px,94vw)">
+    <div class="modal-head">
+      <b id="skillTitle">Skill</b>
+      <span class="muted" id="skillSub"></span>
+      <button id="skillSave" class="btn primary" style="margin:0;padding:5px 12px">Save</button>
+      <button id="skillDelete" class="btn danger" style="margin:0;padding:5px 12px">Delete</button>
+      <button id="skillClose" class="btn subtle" style="margin:0">✕</button>
+    </div>
+    <div class="modal-body" style="display:block;padding:12px 14px">
+      <textarea id="skillBody" spellcheck="false" style="width:100%;height:100%;min-height:420px;font-family:ui-monospace,monospace;font-size:12.5px;resize:none"></textarea>
+    </div>
+  </div>
+</div>
+
 <script src="attach.js"></script>
 <script src="standalone.js"></script>
 <script src="app.js"></script>

@@ -32,6 +32,7 @@ const DEFAULT_CONFIG = {
     { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1' }
   ],
   activeEndpoint: 'OpenRouter',
+  effort: 'medium',            // low | medium | high | ultra
   schedules: [],
   headless: false,
   maxToolTurns: 25,
@@ -624,6 +625,29 @@ function buildSystemPrompt(enabledSkillIds, pageCtx) {
 
 // ---------------------------------------------------------------- OpenRouter
 
+// Providers disagree on the shape of GET /models. Normalise to one list.
+function normaliseModels(json) {
+  const raw = Array.isArray(json) ? json : (json?.data || json?.models || []);
+  const out = [];
+  for (const m of raw) {
+    if (!m) continue;
+    const id = m.id || m.name || m.model;
+    if (!id) continue;
+    const ctx = m.context_length || m.context_window || m.top_provider?.context_length || null;
+    const price = m.pricing?.prompt != null ? Number(m.pricing.prompt) : null;
+    out.push({
+      id,
+      name: m.name && m.name !== id ? m.name : null,
+      context: ctx,
+      // $ per million prompt tokens, when the provider tells us
+      promptPerM: price != null && !Number.isNaN(price) ? Math.round(price * 1e6 * 100) / 100 : null,
+      vision: /vision|vl|gpt-4o|gemini|claude-3|claude-4|claude-sonnet|claude-opus|llava/i.test(id) ||
+              (Array.isArray(m.architecture?.input_modalities) && m.architecture.input_modalities.includes('image'))
+    });
+  }
+  return out.sort((a, b) => a.id.localeCompare(b.id));
+}
+
 function activeEndpoint() {
   const eps = (config.endpoints && config.endpoints.length) ? config.endpoints : DEFAULT_CONFIG.endpoints;
   return eps.find(e => e.name === config.activeEndpoint) || eps[0];
@@ -635,7 +659,7 @@ function endpointKey(ep) {
   return null; // local endpoints usually need no key
 }
 
-async function openrouterStream(messages, model, emit, signal, useTools = true) {
+async function openrouterStream(messages, model, emit, signal, useTools = true, useReasoning = true) {
   const ep = activeEndpoint();
   const key = endpointKey(ep);
   const headers = {
@@ -646,6 +670,10 @@ async function openrouterStream(messages, model, emit, signal, useTools = true) 
   if (key) headers['Authorization'] = `Bearer ${key}`;
   const payload = { model, messages, stream: true };
   if (useTools) payload.tools = TOOLS;
+  if (useReasoning) {
+    const prof = effortProfile(config.effort);
+    payload.reasoning = { effort: prof.reasoning };
+  }
   const resp = await fetch(`${ep.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
     method: 'POST', signal, headers, body: JSON.stringify(payload)
   });
@@ -696,15 +724,18 @@ async function openrouterStream(messages, model, emit, signal, useTools = true) 
 
 async function runAgent({ messages, model, skills: enabledSkills, emit, signal, pageCtx = null }) {
   const convo = [{ role: 'system', content: buildSystemPrompt(enabledSkills, pageCtx) }, ...messages];
-  for (let turn = 0; turn < (config.maxToolTurns || 25); turn++) {
+  const turnBudget = effortProfile(config.effort).toolTurns;
+  for (let turn = 0; turn < turnBudget; turn++) {
     let result;
     try {
       result = await openrouterStream(convo, model, emit, signal);
     } catch (e) {
-      // some local/OpenAI-compatible servers reject the tools param — retry plain
-      if (/tool/i.test(e.message)) {
+      // endpoints vary: some reject `reasoning`, some reject `tools`. Degrade, don't fail.
+      if (/reasoning/i.test(e.message)) {
+        result = await openrouterStream(convo, model, emit, signal, true, false);
+      } else if (/tool/i.test(e.message)) {
         emit({ type: 'text', delta: '' });
-        result = await openrouterStream(convo, model, emit, signal, false);
+        result = await openrouterStream(convo, model, emit, signal, false, false);
       } else throw e;
     }
     const { content, toolCalls } = result;
@@ -760,12 +791,68 @@ app.get('/api/skills/:id', (req, res) => {
   res.type('text/plain').send(body);
 });
 
+app.delete('/api/skills/:id', (req, res) => {
+  const id = path.basename(req.params.id);
+  const dir = path.join(SKILLS_DIR, id);
+  const file = path.join(dir, 'SKILL.md');
+  if (!fs.existsSync(file)) return res.status(404).json({ error: 'no such skill' });
+  // keep a copy rather than destroying it outright
+  const trash = path.join(dir, `SKILL.md.deleted-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  fs.renameSync(file, trash);
+  syncSkillsToExtension();
+  res.json({ ok: true, id, keptAt: trash });
+});
+
 app.post('/api/skills/save', (req, res) => {
   const { id, content } = req.body || {};
   const r = saveSkillFile(id, content);
   if (r.error) return res.status(400).json(r);
   syncSkillsToExtension(); // keep the plugin's bundled copy current
   res.json(r);
+});
+
+// How hard the agent is allowed to think and work per message.
+// effort maps to the provider's reasoning budget AND to the tool-call budget,
+// because "try harder" usually means both think more and act more.
+const EFFORT = {
+  low:    { reasoning: 'low',    toolTurns: 6,  label: 'quick answers, few tool calls' },
+  medium: { reasoning: 'medium', toolTurns: 15, label: 'balanced (default)' },
+  high:   { reasoning: 'high',   toolTurns: 30, label: 'more reasoning, more steps' },
+  ultra:  { reasoning: 'high',   toolTurns: 60, label: 'maximum reasoning and steps — slow and costly' }
+};
+function effortProfile(name) {
+  return EFFORT[name] || EFFORT.medium;
+}
+
+app.get('/api/effort', (req, res) => {
+  res.json({
+    effort: config.effort || 'medium',
+    levels: Object.entries(EFFORT).map(([id, v]) => ({ id, label: v.label, toolTurns: v.toolTurns }))
+  });
+});
+
+app.post('/api/effort', (req, res) => {
+  const { effort } = req.body || {};
+  if (!EFFORT[effort]) return res.status(400).json({ error: 'unknown effort level' });
+  config.effort = effort;
+  saveConfig(config);
+  res.json({ effort: config.effort });
+});
+
+// Ask the active endpoint what models it actually offers (OpenAI-compatible GET /models).
+app.get('/api/provider-models', async (req, res) => {
+  const ep = activeEndpoint();
+  const key = endpointKey(ep);
+  try {
+    const headers = {};
+    if (key) headers['Authorization'] = `Bearer ${key}`;
+    const r = await fetch(`${ep.baseUrl.replace(/\/+$/, '')}/models`, { headers, signal: AbortSignal.timeout(20000) });
+    if (!r.ok) return res.status(r.status).json({ error: `${ep.name} ${r.status}: ${(await r.text()).slice(0, 200)}` });
+    const j = await r.json();
+    res.json({ endpoint: ep.name, models: normaliseModels(j) });
+  } catch (e) {
+    res.status(502).json({ error: `could not reach ${ep.name}: ${e.message}` });
+  }
 });
 
 app.get('/api/models', (req, res) => res.json({ models: config.models, defaultModel: config.defaultModel }));

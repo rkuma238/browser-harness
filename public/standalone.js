@@ -8,14 +8,85 @@
 
 const SA = {
   async settings() {
-    const d = await chrome.storage.local.get(['baseUrl', 'apiKey', 'model']);
+    const d = await chrome.storage.local.get(['baseUrl', 'apiKey', 'model', 'effort']);
     return {
       baseUrl: d.baseUrl || 'https://openrouter.ai/api/v1',
       apiKey: d.apiKey || '',
-      model: d.model || 'openai/gpt-4o-mini'
+      model: d.model || 'openai/gpt-4o-mini',
+      effort: d.effort || 'medium'
     };
   },
   async saveSettings(s) { await chrome.storage.local.set(s); },
+
+  // How hard to think and how many tool steps to allow, per message.
+  EFFORT: {
+    low:    { reasoning: 'low',    toolTurns: 6,  label: 'quick answers, few tool calls' },
+    medium: { reasoning: 'medium', toolTurns: 15, label: 'balanced (default)' },
+    high:   { reasoning: 'high',   toolTurns: 30, label: 'more reasoning, more steps' },
+    ultra:  { reasoning: 'high',   toolTurns: 60, label: 'maximum reasoning and steps — slow and costly' }
+  },
+  effortProfile(name) { return this.EFFORT[name] || this.EFFORT.medium; },
+
+  // Providers disagree on the shape of GET /models — normalise to one list.
+  normaliseModels(json) {
+    const raw = Array.isArray(json) ? json : ((json && (json.data || json.models)) || []);
+    const out = [];
+    for (const m of raw) {
+      if (!m) continue;
+      const id = m.id || m.name || m.model;
+      if (!id) continue;
+      const ctx = m.context_length || m.context_window || (m.top_provider && m.top_provider.context_length) || null;
+      const price = m.pricing && m.pricing.prompt != null ? Number(m.pricing.prompt) : null;
+      const modal = m.architecture && m.architecture.input_modalities;
+      out.push({
+        id,
+        name: m.name && m.name !== id ? m.name : null,
+        context: ctx,
+        promptPerM: price != null && !Number.isNaN(price) ? Math.round(price * 1e6 * 100) / 100 : null,
+        vision: /vision|vl|gpt-4o|gemini|claude-3|claude-4|claude-sonnet|claude-opus|llava/i.test(id) ||
+                (Array.isArray(modal) && modal.includes('image'))
+      });
+    }
+    return out.sort((a, b) => a.id.localeCompare(b.id));
+  },
+
+  // Ask the configured endpoint what it actually offers.
+  async providerModels() {
+    const cfg = await this.settings();
+    const headers = {};
+    if (cfg.apiKey) headers['Authorization'] = `Bearer ${cfg.apiKey}`;
+    const r = await fetch(`${cfg.baseUrl.replace(/\/+$/, '')}/models`, { headers });
+    if (!r.ok) throw new Error(`${r.status}: ${(await r.text()).slice(0, 200)}`);
+    return this.normaliseModels(await r.json());
+  },
+
+  // the model list you have pinned in the sidebar
+  async pinnedModels() {
+    const { models = [] } = await chrome.storage.local.get('models');
+    const cfg = await this.settings();
+    return models.length ? models : [cfg.model];
+  },
+  async addModel(id) {
+    const { models = [] } = await chrome.storage.local.get('models');
+    if (id && !models.includes(id)) models.push(id);
+    await chrome.storage.local.set({ models });
+    return models;
+  },
+  async removeModel(id) {
+    const { models = [] } = await chrome.storage.local.get('models');
+    const next = models.filter(m => m !== id);
+    await chrome.storage.local.set({ models: next });
+    return next;
+  },
+
+  // Delete a saved skill. Bundled skills cannot be deleted, only overridden.
+  async deleteSkill(id) {
+    const { skills = {} } = await chrome.storage.local.get('skills');
+    if (!(id in skills)) return { ok: false, reason: 'not a saved skill (bundled skills cannot be deleted)' };
+    delete skills[id];
+    await chrome.storage.local.set({ skills });
+    return { ok: true, id };
+  },
 
   // --- browser tools, executed by the background service worker
   async ext(cmd, params = {}) {
@@ -259,7 +330,8 @@ const SA = {
     if (pageCtx) emit({ type: 'page_context', title: pageCtx.title, url: pageCtx.url });
 
     const convo = [{ role: 'system', content: await this.systemPrompt(enabled, pageCtx) }, ...messages];
-    for (let turn = 0; turn < 20; turn++) {
+    const turnBudget = this.effortProfile(cfg.effort).toolTurns;
+    for (let turn = 0; turn < turnBudget; turn++) {
       const { content, toolCalls } = await this.stream(convo, cfg, emit, signal);
       if (!toolCalls.length) { convo.push({ role: 'assistant', content }); break; }
       convo.push({ role: 'assistant', content: content || null, tool_calls: toolCalls });
@@ -282,7 +354,10 @@ const SA = {
     if (cfg.apiKey) headers['Authorization'] = `Bearer ${cfg.apiKey}`;
     const resp = await fetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
       method: 'POST', headers, signal,
-      body: JSON.stringify({ model: cfg.model, messages, tools: this.TOOLS, stream: true })
+      body: JSON.stringify({
+        model: cfg.model, messages, tools: this.TOOLS, stream: true,
+        reasoning: { effort: this.effortProfile(cfg.effort).reasoning }
+      })
     });
     if (!resp.ok) throw new Error(`${resp.status}: ${(await resp.text()).slice(0, 400)}`);
 

@@ -261,6 +261,193 @@ function loadScript(relPath, ctxExtras = {}) {
   }
 
   // =====================================================================
+  section('provider model listing');
+  {
+    const chrome = makeChromeMock();
+    const { SA } = loadScript('public/standalone.js', { chrome, fetch: async () => ({ ok: false }) });
+
+    test('normalises the OpenRouter shape (data[], pricing, context_length)', () => {
+      const out = SA.normaliseModels({ data: [
+        { id: 'google/gemini-3.8-flash', name: 'Gemini 3.8 Flash', context_length: 1000000,
+          pricing: { prompt: '0.0000003' }, architecture: { input_modalities: ['text', 'image'] } }
+      ] });
+      assert.strictEqual(out.length, 1);
+      assert.strictEqual(out[0].id, 'google/gemini-3.8-flash');
+      assert.strictEqual(out[0].context, 1000000);
+      assert.strictEqual(out[0].promptPerM, 0.3, 'price not converted to $/M');
+      assert.strictEqual(out[0].vision, true);
+    });
+    test('normalises the plain OpenAI shape (bare ids, no pricing)', () => {
+      const out = SA.normaliseModels({ data: [{ id: 'gpt-4o-mini' }, { id: 'o3' }] });
+      assert.strictEqual(out.length, 2);
+      assert.strictEqual(out[0].promptPerM, null);
+      assert.strictEqual(out[0].context, null);
+    });
+    test('normalises a bare array (some local servers)', () => {
+      const out = SA.normaliseModels([{ model: 'llama-3.1-8b', context_window: 8192 }]);
+      assert.strictEqual(out[0].id, 'llama-3.1-8b');
+      assert.strictEqual(out[0].context, 8192);
+    });
+    test('free models surface as price 0, not null', () => {
+      const out = SA.normaliseModels({ data: [{ id: 'x/free', pricing: { prompt: '0' } }] });
+      assert.strictEqual(out[0].promptPerM, 0);
+    });
+    test('entries without an id are dropped, not crashed on', () => {
+      const out = SA.normaliseModels({ data: [null, {}, { id: 'ok/one' }] });
+      assert.strictEqual(out.length, 1);
+    });
+    test('results are sorted by id', () => {
+      const out = SA.normaliseModels({ data: [{ id: 'z/b' }, { id: 'a/a' }] });
+      assert.strictEqual(out[0].id, 'a/a');
+    });
+    test('unexpected junk returns an empty list rather than throwing', () => {
+      assert.strictEqual(SA.normaliseModels(null).length, 0);
+      assert.strictEqual(SA.normaliseModels({}).length, 0);
+      assert.strictEqual(SA.normaliseModels({ data: 'nope' }).length, 0);
+    });
+
+    await test('providerModels calls GET /models on the configured base URL', async () => {
+      let seen = null;
+      const chrome2 = makeChromeMock();
+      const { SA: SA2 } = loadScript('public/standalone.js', {
+        chrome: chrome2,
+        fetch: async (url, opts) => {
+          seen = { url: String(url), auth: opts?.headers?.Authorization };
+          return { ok: true, json: async () => ({ data: [{ id: 'm/one' }] }) };
+        }
+      });
+      await SA2.saveSettings({ baseUrl: 'http://localhost:8080/v1/', apiKey: 'k', model: 'm' });
+      const models = await SA2.providerModels();
+      assert.strictEqual(seen.url, 'http://localhost:8080/v1/models', 'wrong URL (trailing slash?)');
+      assert.strictEqual(seen.auth, 'Bearer k', 'key not sent');
+      assert.strictEqual(models[0].id, 'm/one');
+    });
+
+    await test('a provider error surfaces instead of an empty list', async () => {
+      const chrome3 = makeChromeMock();
+      const { SA: SA3 } = loadScript('public/standalone.js', {
+        chrome: chrome3,
+        fetch: async () => ({ ok: false, status: 401, text: async () => 'bad key' })
+      });
+      await assert.rejects(() => SA3.providerModels(), /401/);
+    });
+
+    await test('picking a model pins it and makes it current', async () => {
+      const c = makeChromeMock();
+      const { SA: S } = loadScript('public/standalone.js', { chrome: c, fetch: async () => ({ ok: false }) });
+      await S.addModel('a/one');
+      await S.addModel('b/two');
+      await S.addModel('a/one');                        // no duplicates
+      assert.deepStrictEqual([...(await S.pinnedModels())], ['a/one', 'b/two']);
+      await S.removeModel('a/one');
+      assert.deepStrictEqual([...(await S.pinnedModels())], ['b/two']);
+    });
+  }
+
+  section('effort levels');
+  {
+    const chrome = makeChromeMock();
+    const { SA } = loadScript('public/standalone.js', { chrome, fetch: async () => ({ ok: false }) });
+
+    test('all four levels exist', () => {
+      for (const k of ['low', 'medium', 'high', 'ultra']) {
+        assert.ok(SA.EFFORT[k], `missing ${k}`);
+      }
+    });
+    test('tool budget increases strictly with effort', () => {
+      const t = ['low', 'medium', 'high', 'ultra'].map(k => SA.EFFORT[k].toolTurns);
+      for (let i = 1; i < t.length; i++) assert.ok(t[i] > t[i - 1], `${t} not increasing`);
+    });
+    test('each level maps to a reasoning effort the API accepts', () => {
+      for (const k of Object.keys(SA.EFFORT)) {
+        assert.ok(['low', 'medium', 'high'].includes(SA.EFFORT[k].reasoning), `${k} has a bogus reasoning value`);
+      }
+    });
+    test('an unknown level falls back to medium instead of breaking', () => {
+      assert.strictEqual(SA.effortProfile('nonsense').toolTurns, SA.EFFORT.medium.toolTurns);
+      assert.strictEqual(SA.effortProfile(undefined).toolTurns, SA.EFFORT.medium.toolTurns);
+    });
+    await test('effort persists in settings', async () => {
+      await SA.saveSettings({ baseUrl: 'b', apiKey: 'k', model: 'm', effort: 'ultra' });
+      assert.strictEqual((await SA.settings()).effort, 'ultra');
+    });
+    await test('settings default to medium when nothing is saved', async () => {
+      const c = makeChromeMock();
+      const { SA: S } = loadScript('public/standalone.js', { chrome: c, fetch: async () => ({ ok: false }) });
+      assert.strictEqual((await S.settings()).effort, 'medium');
+    });
+    test('server exposes the same four levels and applies them', () => {
+      const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+      for (const k of ['low', 'medium', 'high', 'ultra']) {
+        assert.ok(new RegExp(`\\b${k}:\\s*\\{`).test(src), `server missing effort level ${k}`);
+      }
+      assert.match(src, /effortProfile\(config\.effort\)\.toolTurns/, 'effort does not drive the tool budget');
+      assert.match(src, /payload\.reasoning\s*=/, 'effort is not sent to the provider');
+    });
+    test('an endpoint that rejects reasoning is retried without it', () => {
+      const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+      assert.match(src, /reasoning\/i\.test\(e\.message\)/, 'no reasoning fallback');
+    });
+  }
+
+  section('skills — read, update, delete');
+  {
+    const chrome = makeChromeMock();
+    const fetchMock = async (url) => {
+      const u = String(url);
+      if (u.endsWith('default-skills/index.json')) {
+        return { ok: true, json: async () => ([{ id: 'bundled', name: 'bundled', description: 'ships with it' }]) };
+      }
+      if (u.endsWith('default-skills/bundled.md')) {
+        return { ok: true, text: async () => '---\nname: bundled\ndescription: ships with it\n---\noriginal' };
+      }
+      return { ok: false, text: async () => '' };
+    };
+    const { SA } = loadScript('public/standalone.js', { chrome, fetch: fetchMock });
+
+    await test('READ: a bundled skill body can be read', async () => {
+      assert.match(await SA.skillBody('bundled'), /original/);
+    });
+    await test('UPDATE: editing a bundled skill saves your own copy that wins', async () => {
+      await SA.saveSkill('bundled', '---\nname: bundled\ndescription: mine now\n---\nedited');
+      assert.match(await SA.skillBody('bundled'), /edited/);
+      const row = (await SA.skills()).find(s => s.id === 'bundled');
+      assert.strictEqual(row.description, 'mine now');
+      assert.strictEqual(row.overridesBuiltin, true);
+    });
+    await test('DELETE: removing your copy restores the bundled one', async () => {
+      const r = await SA.deleteSkill('bundled');
+      assert.strictEqual(r.ok, true);
+      assert.match(await SA.skillBody('bundled'), /original/, 'bundled version did not come back');
+      const row = (await SA.skills()).find(s => s.id === 'bundled');
+      assert.strictEqual(row.builtin, true);
+    });
+    await test('DELETE: a bundled-only skill cannot be deleted', async () => {
+      const r = await SA.deleteSkill('bundled');
+      assert.strictEqual(r.ok, false);
+      assert.match(r.reason, /bundled/);
+    });
+    await test('DELETE: a saved skill is really gone', async () => {
+      await SA.saveSkill('mine-only', '---\nname: mine-only\ndescription: d\n---\nbody');
+      assert.ok((await SA.skills()).some(s => s.id === 'mine-only'));
+      await SA.deleteSkill('mine-only');
+      assert.ok(!(await SA.skills()).some(s => s.id === 'mine-only'));
+      assert.strictEqual(await SA.skillBody('mine-only'), null);
+    });
+    test('server exposes read, update and delete routes', () => {
+      const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+      assert.match(src, /app\.get\('\/api\/skills\/:id'/, 'no read route');
+      assert.match(src, /app\.post\('\/api\/skills\/save'/, 'no update route');
+      assert.match(src, /app\.delete\('\/api\/skills\/:id'/, 'no delete route');
+    });
+    test('server delete keeps a copy rather than destroying the file', () => {
+      const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+      assert.match(src, /SKILL\.md\.deleted-/, 'delete does not keep a copy');
+      assert.ok(!/fs\.rmSync\(.*SKILLS_DIR/.test(src), 'delete hard-removes from the skill library');
+    });
+  }
+
+  // =====================================================================
   section('attach.js — images and files');
   {
     const { ATT } = loadScript('public/attach.js', {});

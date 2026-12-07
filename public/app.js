@@ -752,17 +752,210 @@ function renderSkills() {
       localStorage.setItem('skills', JSON.stringify([...enabledSkills]));
     };
     const txt = document.createElement('div');
+    txt.style.flex = '1';
+    txt.style.minWidth = '0';
     const tag = s.overridesBuiltin
       ? ' <span class="muted" title="your saved version overrides the bundled one">(yours)</span>'
       : (s.builtin ? ' <span class="muted" title="ships with the extension">(bundled)</span>' : '');
     txt.innerHTML = `<div class="sname">${esc(s.id)}${tag}</div><div class="sdesc">${esc(s.description || '')}</div>`;
-    label.append(cb, txt);
+
+    const actions = document.createElement('div');
+    actions.className = 'skill-actions';
+    const mk = (glyph, title, fn) => {
+      const b = document.createElement('button');
+      b.textContent = glyph; b.title = title;
+      b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); fn(); };
+      return b;
+    };
+    actions.append(
+      mk('👁', 'view', () => openSkill(s, false)),
+      mk('✎', 'edit', () => openSkill(s, true)),
+      mk('🗑', s.builtin && !s.overridesBuiltin ? 'bundled skills cannot be deleted' : 'delete', () => deleteSkill(s))
+    );
+    label.append(cb, txt, actions);
     list.appendChild(label);
   }
 }
 $('skillFilter').addEventListener('input', renderSkills);
 
 // --- skills backup: export downloads everything you've saved, import merges it back
+// --- skill read / update / delete -------------------------------------------
+let editingSkill = null;
+
+async function fetchSkillBody(id) {
+  if (STANDALONE) return await window.SA.skillBody(id);
+  const r = await fetch(BASE + '/api/skills/' + encodeURIComponent(id));
+  return r.ok ? await r.text() : null;
+}
+
+async function openSkill(s, editable) {
+  const body = await fetchSkillBody(s.id);
+  if (body == null) return addError(`could not read skill "${s.id}"`);
+  editingSkill = s;
+  $('skillTitle').textContent = s.id;
+  $('skillSub').textContent = editable
+    ? (s.builtin && !s.overridesBuiltin ? 'editing a bundled skill saves your own copy, which then wins' : 'editing your saved skill')
+    : 'read only';
+  $('skillBody').value = body;
+  $('skillBody').readOnly = !editable;
+  $('skillSave').style.display = editable ? '' : 'none';
+  $('skillDelete').style.display = (s.builtin && !s.overridesBuiltin) ? 'none' : '';
+  $('skillModal').classList.add('open');
+}
+
+async function deleteSkill(s) {
+  if (s.builtin && !s.overridesBuiltin) {
+    return alert(`"${s.id}" ships with the extension and cannot be deleted.\nEdit it instead — your copy will override it.`);
+  }
+  const what = s.overridesBuiltin
+    ? `Delete YOUR version of "${s.id}"?\n\nThe bundled version will come back.`
+    : `Delete the skill "${s.id}"?`;
+  if (!confirm(what)) return;
+  if (STANDALONE) {
+    const r = await window.SA.deleteSkill(s.id);
+    if (!r.ok) return alert(r.reason);
+  } else {
+    const r = await fetch(BASE + '/api/skills/' + encodeURIComponent(s.id), { method: 'DELETE' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return alert(j.error || 'delete failed');
+    addError(`deleted "${s.id}" — the previous file was kept at ${j.keptAt || 'a .deleted-* backup'}`);
+  }
+  $('skillModal').classList.remove('open');
+  loadSkills();
+}
+
+$('skillClose').onclick = () => $('skillModal').classList.remove('open');
+$('skillModal').onclick = (e) => { if (e.target === $('skillModal')) $('skillModal').classList.remove('open'); };
+$('skillDelete').onclick = () => editingSkill && deleteSkill(editingSkill);
+$('skillSave').onclick = async () => {
+  if (!editingSkill) return;
+  const content = $('skillBody').value;
+  if (!content.trimStart().startsWith('---')) {
+    return alert('A skill must start with --- frontmatter containing name: and description:');
+  }
+  $('skillSave').textContent = 'saving…';
+  try {
+    if (STANDALONE) {
+      await window.SA.saveSkill(editingSkill.id, content);
+    } else {
+      const r = await fetch(BASE + '/api/skills/save', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: editingSkill.id, content })
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'save failed');
+    }
+    $('skillModal').classList.remove('open');
+    loadSkills();
+  } catch (e) {
+    addError(e.message);
+  }
+  $('skillSave').textContent = 'Save';
+};
+
+// --- provider model browser --------------------------------------------------
+let providerModels = [];
+
+async function openModelPicker(force) {
+  $('modelModal').classList.add('open');
+  if (!providerModels.length || force) {
+    $('modelSub').textContent = 'loading…';
+    $('modelList').innerHTML = '';
+    try {
+      if (STANDALONE) {
+        providerModels = await window.SA.providerModels();
+      } else {
+        const r = await fetch(BASE + '/api/provider-models');
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || 'could not list models');
+        providerModels = j.models;
+      }
+    } catch (e) {
+      $('modelSub').textContent = '';
+      $('modelList').innerHTML = `<div class="err" style="margin:10px 0">${esc(e.message)}</div>`;
+      return;
+    }
+  }
+  renderModelList();
+}
+
+function renderModelList() {
+  const q = $('modelFilter').value.trim().toLowerCase();
+  const cur = $('modelSelect').value;
+  const rows = providerModels.filter(m => !q || (m.id + ' ' + (m.name || '')).toLowerCase().includes(q));
+  $('modelSub').textContent = `${rows.length} of ${providerModels.length} — click one to use it`;
+  const list = $('modelList');
+  list.innerHTML = '';
+  for (const m of rows.slice(0, 400)) {
+    const d = document.createElement('div');
+    d.className = 'mrow' + (m.id === cur ? ' cur' : '');
+    const bits = [];
+    if (m.context) bits.push(`${Math.round(m.context / 1000)}k ctx`);
+    if (m.promptPerM != null) bits.push(m.promptPerM === 0 ? 'free' : `$${m.promptPerM}/M in`);
+    d.innerHTML = `<span class="mid">${esc(m.id)}${m.name ? ` <span class="muted">${esc(m.name)}</span>` : ''}</span>` +
+      (m.vision ? '<span class="pill">vision</span>' : '') +
+      `<span class="meta">${esc(bits.join(' · '))}</span>`;
+    d.onclick = () => useModel(m.id);
+    list.appendChild(d);
+  }
+  if (rows.length > 400) {
+    const more = document.createElement('div');
+    more.className = 'mrow muted';
+    more.textContent = `…${rows.length - 400} more, narrow the filter`;
+    list.appendChild(more);
+  }
+}
+
+async function useModel(id) {
+  if (STANDALONE) {
+    await window.SA.addModel(id);
+    const cfg = await window.SA.settings();
+    await window.SA.saveSettings({ ...cfg, model: id });
+    $('saModel').value = id;
+  } else {
+    await fetch(BASE + '/api/models', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: id, makeDefault: true })
+    });
+  }
+  $('modelModal').classList.remove('open');
+  await loadModels();
+  $('modelSelect').value = id;
+}
+
+$('browseModels').onclick = () => openModelPicker(false);
+$('modelRefresh').onclick = () => openModelPicker(true);
+$('modelClose').onclick = () => $('modelModal').classList.remove('open');
+$('modelModal').onclick = (e) => { if (e.target === $('modelModal')) $('modelModal').classList.remove('open'); };
+$('modelFilter').addEventListener('input', renderModelList);
+
+// --- effort -------------------------------------------------------------------
+async function loadEffort() {
+  let effort = 'medium', levels = null;
+  if (STANDALONE) {
+    effort = (await window.SA.settings()).effort;
+    levels = window.SA.EFFORT;
+  } else {
+    const r = await fetch(BASE + '/api/effort').then(x => x.json()).catch(() => null);
+    if (r) { effort = r.effort; levels = Object.fromEntries(r.levels.map(l => [l.id, l])); }
+  }
+  $('effortSelect').value = effort;
+  const lv = levels && levels[effort];
+  $('effortNote').textContent = lv ? `up to ${lv.toolTurns} tool steps per message` : '';
+}
+$('effortSelect').onchange = async () => {
+  const effort = $('effortSelect').value;
+  if (STANDALONE) {
+    const cfg = await window.SA.settings();
+    await window.SA.saveSettings({ ...cfg, effort });
+  } else {
+    await fetch(BASE + '/api/effort', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ effort })
+    });
+  }
+  loadEffort();
+};
+
 $('exportSkills').onclick = async () => {
   let payload;
   if (STANDALONE) {
@@ -875,9 +1068,10 @@ $('saSave').onclick = async () => {
     sel.innerHTML = `<option>${s.model}</option>`;
     await loadSkills();
     await loadSchedules();
+    await loadEffort();
     refreshStatus();
   } else {
-    loadModels(); loadSkills(); loadEndpoints(); loadSchedules(); refreshStatus();
+    loadModels(); loadSkills(); loadEndpoints(); loadSchedules(); loadEffort(); refreshStatus();
     setInterval(refreshStatus, 5000);
   }
 })();

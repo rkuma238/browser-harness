@@ -14,7 +14,9 @@ Everything runs on your machine. The only outbound traffic is to the LLM endpoin
 - **Page context**: the page you're looking at is passed to the model automatically, so "summarise this" or "/my-skill" just works on the current tab. Toggle it off per chat.
 - **Skills**: markdown instruction files in `~/.claude/skills`. Toggle them per chat, invoke one with `/skill-name` (autocomplete included), or turn an ongoing conversation into a new skill with one button.
 - **Schedules**: run a prompt + skills on a daily timer, with a run-history dashboard showing what happened step by step.
-- **Any model**: pick from a list, add any OpenRouter model id, or point at a custom OpenAI-compatible base URL (local llama.cpp, LM Studio, vLLM, …).
+- **Any model**: **🔎 Browse provider models** asks your endpoint what it actually offers and lists everything with context size, price per million tokens and a vision flag — filter it and click to use one. Or type a model id, or point at a custom OpenAI-compatible base URL (local llama.cpp, LM Studio, vLLM, …).
+- **Effort** — `low` / `medium` / `high` / `ultra`. Sets the provider's reasoning budget *and* how many tool steps the agent may take per message (6 / 15 / 30 / 60), because "try harder" usually means both think more and act more. Endpoints that reject the reasoning parameter are retried without it rather than failing.
+- **Full skill management**: view, edit and delete from the sidebar (👁 ✎ 🗑), not just create. Editing a bundled skill saves your own copy, which then wins; deleting that copy restores the bundled one. Deletions keep a recoverable `SKILL.md.deleted-*` copy.
 
 ## Two ways to run it
 
@@ -49,6 +51,8 @@ Standalone gives you the full feature set:
 | Skills | bundled `default-skills/` plus any you create in chat, in `chrome.storage.local` |
 | `/slash` commands | same autocomplete, backed by extension storage |
 | Attachments | images and files read in the panel, no upload anywhere |
+| Model browser + effort | queries your endpoint's /models directly |
+| Skill view / edit / delete | operates on `chrome.storage`; bundled skills can be overridden, not deleted |
 | **Schedules** | the service worker runs them on a `chrome.alarms` tick, even with the panel closed |
 | **Run history** | every run is recorded and shown in the 📋 Logs dashboard |
 
@@ -129,7 +133,7 @@ Treat it as a power tool: review what you schedule, and don't point it at anythi
 npm test
 ```
 
-94 unit tests, no network and no browser: `chrome.*` and `fetch` are mocked. They cover that updates never overwrite local skills, attachment classification and payload building, the standalone agent loop (tool calling, page context, error paths), skills, schedules, run history, the scheduler's due-logic, that every `chrome.scripting` argument stays serializable, that the manifest declares every permission the code uses and references no missing files, and that no credentials or private identifiers are committed.
+119 unit tests, no network and no browser: `chrome.*` and `fetch` are mocked. They cover provider-model normalisation across OpenRouter/OpenAI/local shapes, effort levels, skill read-update-delete, that updates never overwrite local skills, attachment classification and payload building, the standalone agent loop (tool calling, page context, error paths), skills, schedules, run history, the scheduler's due-logic, that every `chrome.scripting` argument stays serializable, that the manifest declares every permission the code uses and references no missing files, and that no credentials or private identifiers are committed.
 
 ## Example skills
 
