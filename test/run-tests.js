@@ -344,6 +344,87 @@ function loadScript(relPath, ctxExtras = {}) {
     });
   }
 
+  section('schedules use the configured endpoint');
+  {
+    const chrome = makeChromeMock();
+    chrome.alarms = { create() {}, onAlarm: { addListener() {} } };
+    chrome.tabs = { async query() { return [{ id: 1 }]; }, async get(id) { return { id, windowId: 1 }; } };
+    chrome.scripting = { async executeScript() { return [{ result: true }] } };
+
+    let seen = [];
+    const code = fs.readFileSync(path.join(ROOT, 'extension/background.js'), 'utf8');
+    const sandbox = {
+      console, setTimeout, clearTimeout, JSON, Math, Date, Object, Array, String, Number,
+      Boolean, Promise, Error, RegExp, Set, Map, URL, chrome,
+      WebSocket: function () { this.readyState = 3; },
+      fetch: async (url, opts) => {
+        const body = JSON.parse(opts.body || '{}');
+        seen.push({ url: String(url), auth: opts.headers.Authorization, model: body.model, reasoning: body.reasoning });
+        return { ok: true, json: async () => ({ choices: [{ message: { content: 'ok' } }] }) };
+      }
+    };
+    sandbox.self = sandbox; sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(code, sandbox, { filename: 'extension/background.js' });
+    const SW = sandbox.SW;
+
+    await test('a scheduled run posts to the CONFIGURED base URL, not a hardcoded one', async () => {
+      seen = [];
+      await chrome.storage.local.set({ baseUrl: 'http://127.0.0.1:4999/v1', apiKey: 'cfg-key', model: 'cfg/model', effort: 'medium' });
+      await SW.runSchedule({ name: 'probe', prompt: 'hi', skills: [] }, 'test');
+      assert.strictEqual(seen.length, 1, 'no request made');
+      assert.strictEqual(seen[0].url, 'http://127.0.0.1:4999/v1/chat/completions', 'wrong endpoint');
+      assert.strictEqual(seen[0].auth, 'Bearer cfg-key', 'wrong key');
+    });
+
+    await test('a scheduled run uses the configured model when the schedule pins none', async () => {
+      seen = [];
+      await SW.runSchedule({ name: 'probe', prompt: 'hi', skills: [] }, 'test');
+      assert.strictEqual(seen[0].model, 'cfg/model');
+    });
+
+    await test('a pinned model on the schedule still wins', async () => {
+      seen = [];
+      await SW.runSchedule({ name: 'probe', prompt: 'hi', skills: [], model: 'pinned/one' }, 'test');
+      assert.strictEqual(seen[0].model, 'pinned/one');
+    });
+
+    await test('scheduled runs honour the effort setting (regression)', async () => {
+      seen = [];
+      await chrome.storage.local.set({ effort: 'ultra' });
+      await SW.runSchedule({ name: 'probe', prompt: 'hi', skills: [] }, 'test');
+      assert.ok(seen[0].reasoning, 'no reasoning sent — scheduled runs ignore effort');
+      assert.strictEqual(seen[0].reasoning.effort, 'high', 'ultra should map to high reasoning');
+    });
+
+    await test('the run record says which endpoint and model were used', async () => {
+      const rec = await SW.runSchedule({ name: 'probe', prompt: 'hi', skills: [] }, 'test');
+      assert.strictEqual(rec.endpoint, 'http://127.0.0.1:4999/v1', 'endpoint not recorded');
+      assert.strictEqual(rec.model, 'cfg/model');
+      assert.strictEqual(rec.effort, 'ultra');
+    });
+
+    await test('changing the configured endpoint changes where the next run goes', async () => {
+      seen = [];
+      await chrome.storage.local.set({ baseUrl: 'https://other.example/v1', apiKey: 'other-key' });
+      await SW.runSchedule({ name: 'probe', prompt: 'hi', skills: [] }, 'test');
+      assert.strictEqual(seen[0].url, 'https://other.example/v1/chat/completions');
+      assert.strictEqual(seen[0].auth, 'Bearer other-key');
+    });
+
+    test('the server resolves the endpoint per run, not at schedule time', () => {
+      const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+      const fn = src.slice(src.indexOf('async function runScheduledPrompt'));
+      const head = fn.slice(0, 2000);   // the record is built just after the emit() helper
+      assert.match(head, /activeEndpoint\(\)/, 'schedule does not resolve the active endpoint');
+      assert.match(head, /endpoint: ep\.name/, 'run record does not note the endpoint');
+    });
+    test('a model missing from the endpoint produces a clear error', () => {
+      const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+      assert.match(src, /is not available on endpoint/, 'no clear model-mismatch message');
+    });
+  }
+
   section('clearing run history');
   {
     const chrome = makeChromeMock();

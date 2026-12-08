@@ -254,13 +254,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 const SW = {
   async settings() {
-    const d = await chrome.storage.local.get(['baseUrl', 'apiKey', 'model']);
+    const d = await chrome.storage.local.get(['baseUrl', 'apiKey', 'model', 'effort']);
     return {
       baseUrl: d.baseUrl || 'https://openrouter.ai/api/v1',
       apiKey: d.apiKey || '',
-      model: d.model || 'openai/gpt-4o-mini'
+      model: d.model || 'openai/gpt-4o-mini',
+      effort: d.effort || 'medium'
     };
   },
+
+  EFFORT: {
+    low:    { reasoning: 'low',    toolTurns: 6 },
+    medium: { reasoning: 'medium', toolTurns: 15 },
+    high:   { reasoning: 'high',   toolTurns: 30 },
+    ultra:  { reasoning: 'high',   toolTurns: 60 }
+  },
+  effortProfile(name) { return this.EFFORT[name] || this.EFFORT.medium; },
 
   async skillBody(id) {
     const { skills = {} } = await chrome.storage.local.get('skills');
@@ -328,14 +337,25 @@ const SW = {
     }
   },
 
-  async callLLM(messages, cfg) {
+  async callLLM(messages, cfg, useReasoning = true) {
     const headers = { 'Content-Type': 'application/json' };
     if (cfg.apiKey) headers['Authorization'] = `Bearer ${cfg.apiKey}`;
+    const payload = { model: cfg.model, messages, tools: this.TOOLS, stream: false };
+    // scheduled runs honour the same effort setting as interactive chat
+    if (useReasoning) payload.reasoning = { effort: this.effortProfile(cfg.effort).reasoning };
+
     const resp = await fetch(`${cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
-      method: 'POST', headers,
-      body: JSON.stringify({ model: cfg.model, messages, tools: this.TOOLS, stream: false })
+      method: 'POST', headers, body: JSON.stringify(payload)
     });
-    if (!resp.ok) throw new Error(`${resp.status}: ${(await resp.text()).slice(0, 300)}`);
+    if (!resp.ok) {
+      const body = (await resp.text()).slice(0, 300);
+      // endpoints that do not understand `reasoning` should degrade, not fail the run
+      if (useReasoning && /reasoning/i.test(body)) return this.callLLM(messages, cfg, false);
+      if (/model/i.test(body) && /not.*(found|exist|available)|unknown/i.test(body)) {
+        throw new Error(`model "${cfg.model}" is not available on ${cfg.baseUrl} — ${body}`);
+      }
+      throw new Error(`${resp.status}: ${body}`);
+    }
     const j = await resp.json();
     const m = j.choices?.[0]?.message || {};
     return { content: m.content || '', toolCalls: m.tool_calls || [] };
@@ -347,12 +367,16 @@ const SW = {
     const steps = [];
     const rec = {
       id: `${s.name}__${startedAt}`, name: s.name, trigger, startedAt,
-      status: 'running', model: '', skills: s.skills || [], prompt: s.prompt,
+      status: 'running', model: '', endpoint: '', effort: '', skills: s.skills || [], prompt: s.prompt,
       steps, reply: '', error: null, durationMs: 0
     };
     try {
       const cfg = await this.settings();
+      // an empty model on a schedule means "whatever is configured now",
+      // so switching endpoints does not strand the schedule on a stale model
       rec.model = s.model || cfg.model;
+      rec.endpoint = cfg.baseUrl;
+      rec.effort = cfg.effort;
       if (!cfg.apiKey) throw new Error('no API key set in standalone settings');
 
       const parts = [
@@ -366,7 +390,8 @@ const SW = {
       }
       const convo = [{ role: 'system', content: parts.join('\n') }, { role: 'user', content: s.prompt }];
 
-      for (let turn = 0; turn < 12; turn++) {
+      const turnBudget = this.effortProfile(cfg.effort).toolTurns;
+      for (let turn = 0; turn < turnBudget; turn++) {
         const { content, toolCalls } = await this.callLLM(convo, { ...cfg, model: rec.model });
         if (!toolCalls.length) { rec.reply = content; break; }
         convo.push({ role: 'assistant', content: content || null, tool_calls: toolCalls });

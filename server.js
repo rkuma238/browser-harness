@@ -679,6 +679,12 @@ async function openrouterStream(messages, model, emit, signal, useTools = true, 
   });
   if (!resp.ok) {
     const errTxt = await resp.text();
+    if (/model/i.test(errTxt) && /not.*(found|exist|available)|unknown|no endpoints/i.test(errTxt)) {
+      throw new Error(
+        `model "${model}" is not available on endpoint "${ep.name}" (${ep.baseUrl}). ` +
+        `Pick a model this endpoint offers, or set the schedule to follow the current default. — ${errTxt.slice(0, 300)}`
+      );
+    }
     throw new Error(`${ep.name} ${resp.status}: ${errTxt.slice(0, 600)}`);
   }
 
@@ -1140,9 +1146,14 @@ async function runScheduledPrompt(s, trigger = 'schedule') {
     else if (ev.type === 'error') steps.push({ t: Date.now() - started, kind: 'error', message: ev.message });
   };
   console.log('[schedule] running', s.name);
+  // An empty model means "whatever is configured now", so switching endpoints
+  // does not strand a schedule on a model that provider has never heard of.
+  const ep = activeEndpoint();
   const rec = {
     name: s.name, trigger, startedAt, status: 'running',
-    model: s.model || config.defaultModel, skills: s.skills || [], prompt: s.prompt,
+    model: s.model || config.defaultModel,
+    endpoint: ep.name, endpointUrl: ep.baseUrl, effort: config.effort || 'medium',
+    skills: s.skills || [], prompt: s.prompt,
     steps, reply: '', error: null, durationMs: 0
   };
   try {

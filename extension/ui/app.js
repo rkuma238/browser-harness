@@ -506,6 +506,22 @@ async function loadModels() {
     if (m === r.defaultModel) o.selected = true;
     sel.appendChild(o);
   }
+  fillScheduleModels(r.models);
+}
+
+// A schedule with an empty model follows whatever is configured now, so changing
+// endpoint or default model does not leave it pinned to something that no longer exists.
+function fillScheduleModels(models) {
+  const sm = $('schedModel');
+  if (!sm) return;
+  const keep = sm.value;
+  sm.innerHTML = '<option value="">follow the current default model</option>';
+  for (const m of models || []) {
+    const o = document.createElement('option');
+    o.value = o.textContent = m;
+    sm.appendChild(o);
+  }
+  sm.value = keep;
 }
 $('addModel').onclick = async () => {
   const model = $('newModel').value.trim();
@@ -588,7 +604,7 @@ async function loadSchedules() {
     };
     const label = document.createElement('span');
     label.textContent = `${s.time} — ${s.name}`;
-    label.title = s.prompt;
+    label.title = `${s.prompt}\n\nmodel: ${s.model || '(follows current default)'}`;
     label.style.flex = '1';
     const run = document.createElement('button');
     run.className = 'btn subtle'; run.textContent = '▶'; run.title = 'run now'; run.style.margin = '0';
@@ -620,7 +636,7 @@ $('addSched').onclick = async () => {
   const time = $('schedTime').value;
   const prompt = $('schedPrompt').value.trim();
   if (!name || !prompt) return alert('name and prompt required');
-  const entry = { name, time, prompt, skills: [...$('schedSkills').selectedOptions].map(o => o.value), model: $('modelSelect').value };
+  const entry = { name, time, prompt, skills: [...$('schedSkills').selectedOptions].map(o => o.value), model: $('schedModel').value };
   if (STANDALONE) {
     await window.SA.saveSchedule(entry);
   } else {
@@ -695,8 +711,13 @@ async function showRun(file) {
     : await fetch(BASE + '/api/runs/' + encodeURIComponent(file)).then(x => x.json()).catch(() => null);
   if (!r) { d.innerHTML = '<span class="err">could not load run</span>'; return; }
   const parts = [];
+  const where = r.endpoint ? `${r.endpoint}${r.endpointUrl ? ` (${r.endpointUrl})` : ''}` : null;
   parts.push(`<div><span class="badge ${esc(r.status)}">${esc(r.status)}</span> <b>${esc(r.name)}</b>
-    <span class="muted">${esc(fmtWhen(r.startedAt))} · took ${esc(fmtDur(r.durationMs || 0))} · ${esc(r.model || '')}${r.skills?.length ? ' · skills: ' + esc(r.skills.join(', ')) : ''}</span></div>`);
+    <span class="muted">${esc(fmtWhen(r.startedAt))} · took ${esc(fmtDur(r.durationMs || 0))}${r.skills?.length ? ' · skills: ' + esc(r.skills.join(', ')) : ''}</span></div>`);
+  parts.push(`<div class="muted" style="font-size:12px;margin-top:4px">` +
+    `model <b>${esc(r.model || '(default)')}</b>` +
+    (where ? ` · endpoint <b>${esc(where)}</b>` : '') +
+    (r.effort ? ` · effort <b>${esc(r.effort)}</b>` : '') + `</div>`);
   if (r.error) parts.push(`<h4>Error</h4><pre>${esc(r.error)}</pre>`);
   parts.push(`<h4>Prompt</h4><pre>${esc(r.prompt || '')}</pre>`);
   if (r.steps?.length) {
@@ -1101,7 +1122,15 @@ $('saSave').onclick = async () => {
     $('saKey').value = s.apiKey;
     $('saModel').value = s.model;
     const sel = $('modelSelect');
-    sel.innerHTML = `<option>${s.model}</option>`;
+    const pinned = await window.SA.pinnedModels();
+    sel.innerHTML = '';
+    for (const m of pinned) {
+      const o = document.createElement('option');
+      o.value = o.textContent = m;
+      if (m === s.model) o.selected = true;
+      sel.appendChild(o);
+    }
+    fillScheduleModels(pinned);
     await loadSkills();
     await loadSchedules();
     await loadEffort();

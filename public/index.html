@@ -67,6 +67,9 @@
         <summary class="muted" style="cursor:pointer;font-size:12px">+ schedule a task / skill</summary>
         <input id="schedName" placeholder="name, e.g. daily-screener-note" style="margin-top:6px">
         <input id="schedTime" type="time" value="09:00" style="margin-top:6px">
+        <select id="schedModel" style="margin-top:6px" title="which model this schedule uses">
+          <option value="">follow the current default model</option>
+        </select>
         <select id="schedSkills" multiple size="5" style="margin-top:6px" title="skills for this schedule (Cmd-click for multiple)"></select>
         <div class="muted" style="font-size:11px;margin-top:2px">⌘-click to pick multiple skills</div>
         <textarea id="schedPrompt" rows="3" placeholder="What should the agent do? It will use the selected skills + model." style="margin-top:6px"></textarea>
