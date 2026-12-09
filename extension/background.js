@@ -326,7 +326,12 @@ const SW = {
       }
       case 'chrome_screenshot': {
         const r = await handle('screenshot', { tab_id: A.tab_id });
-        note('image', { dataUrl: r.dataUrl });
+        // A full screenshot is ~1.2MB; chrome.storage.local only holds ~10MB in total,
+        // so persisting raw frames fills the quota after a handful of runs and every
+        // later write fails. Keep a small thumbnail for the log instead.
+        const thumb = await SW.thumbnail(r.dataUrl).catch(() => null);
+        if (thumb) note('image', { dataUrl: thumb, thumb: true });
+        else note('image', { note: 'screenshot taken (thumbnail unavailable)' });
         return 'screenshot captured';
       }
       case 'chrome_close_tab': {
@@ -423,10 +428,52 @@ const SW = {
     return rec;
   },
 
+  // Shrink a screenshot to a log-sized thumbnail (OffscreenCanvas works in MV3 workers).
+  async thumbnail(dataUrl, maxPx = 320) {
+    const blob = await (await fetch(dataUrl)).blob();
+    const bmp = await createImageBitmap(blob);
+    const scale = Math.min(1, maxPx / Math.max(bmp.width, bmp.height));
+    const c = new OffscreenCanvas(Math.round(bmp.width * scale), Math.round(bmp.height * scale));
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close();
+    const out = await c.convertToBlob({ type: 'image/jpeg', quality: 0.6 });
+    if (out.size > 60000) return null;            // still too big to be worth keeping
+    return await new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onload = () => res(fr.result);
+      fr.onerror = rej;
+      fr.readAsDataURL(out);
+    });
+  },
+
+  // Storage is a fixed ~10MB budget shared by settings, skills and schedules.
+  // Run history is the only part that grows without bound, so it yields first:
+  // trim until the write fits rather than letting a full quota break everything else.
+  MAX_RUNS: 50,
+  RUN_BYTES_BUDGET: 4 * 1024 * 1024,
+
   async saveRun(rec) {
     const { runs = [] } = await chrome.storage.local.get('runs');
     runs.unshift(rec);
-    await chrome.storage.local.set({ runs: runs.slice(0, 50) }); // keep the last 50
+    let keep = runs.slice(0, this.MAX_RUNS);
+
+    const bytes = (arr) => { try { return JSON.stringify(arr).length; } catch { return Infinity; } };
+    while (keep.length > 1 && bytes(keep) > this.RUN_BYTES_BUDGET) keep.pop();
+
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        await chrome.storage.local.set({ runs: keep });
+        return;
+      } catch (e) {
+        // QUOTA_BYTES exceeded — drop the oldest half and try again
+        if (keep.length <= 1) {
+          console.warn('[harness] cannot store run history:', e.message);
+          try { await chrome.storage.local.set({ runs: [] }); } catch {}
+          return;
+        }
+        keep = keep.slice(0, Math.max(1, Math.floor(keep.length / 2)));
+      }
+    }
   },
 
   // which schedules are due right now, given HH:MM and today's date

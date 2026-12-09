@@ -163,6 +163,44 @@ function syncSkillsToExtension() {
   }
 }
 
+// ------------------------------------------- housekeeping
+// Screenshots (~1MB each) and run logs accumulate forever otherwise; a long-lived
+// install slowly fills the disk and makes the runs listing slower every day.
+const KEEP_SCREENSHOTS = 200;
+const KEEP_RUN_LOGS = 200;
+const SESSION_IDLE_MS = 30 * 60 * 1000;
+
+function pruneDir(dir, keep, match = () => true) {
+  try {
+    const files = fs.readdirSync(dir)
+      .filter(match)
+      .map(f => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs }))
+      .sort((a, b) => b.t - a.t);
+    let removed = 0;
+    for (const { f } of files.slice(keep)) {
+      try { fs.unlinkSync(path.join(dir, f)); removed++; } catch { /* in use */ }
+    }
+    return removed;
+  } catch { return 0; }
+}
+
+function housekeeping() {
+  const shots = pruneDir(SCREENS_DIR, KEEP_SCREENSHOTS, f => /\.(png|jpe?g)$/i.test(f));
+  const runs = pruneDir(path.join(__dirname, 'logs', 'runs'), KEEP_RUN_LOGS, f => f.endsWith('.json'));
+  if (shots || runs) console.log(`[housekeeping] removed ${shots} screenshot(s), ${runs} run log(s)`);
+
+  // An isolated browser the agent forgot to close is a whole Chrome process
+  // sitting in memory; reap the ones nothing has touched in a while.
+  const now = Date.now();
+  for (const [name, s] of pwSessions) {
+    if (now - (s.lastUsed || 0) > SESSION_IDLE_MS) {
+      console.log(`[housekeeping] closing idle browser session "${name}"`);
+      s.browser.close().catch(() => {});
+      pwSessions.delete(name);
+    }
+  }
+}
+
 // ------------------------------------------- Playwright session manager
 
 const pwSessions = new Map(); // name -> { browser, context, page, engine }
@@ -181,7 +219,7 @@ async function pwOpen(name, engine = 'chromium', url) {
   }
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
-  pwSessions.set(name, { browser, context, page, engine });
+  pwSessions.set(name, { browser, context, page, engine, lastUsed: Date.now() });
   browser.on('disconnected', () => pwSessions.delete(name));
   if (url) await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
   return `opened isolated ${engine} session "${name}"${url ? ` at ${url}` : ''}`;
@@ -190,6 +228,7 @@ async function pwOpen(name, engine = 'chromium', url) {
 function pwGet(name) {
   const s = pwSessions.get(name);
   if (!s) throw new Error(`no session "${name}". Open one with open_browser, or list with browser_sessions.`);
+  s.lastUsed = Date.now();
   return s;
 }
 
@@ -1341,6 +1380,9 @@ server.on('error', (e) => {
   console.error('server error:', e.message);
   process.exit(1); // let launchd restart us after its throttle interval
 });
+
+housekeeping();
+setInterval(housekeeping, 60 * 60 * 1000);
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`browser-harness running at http://localhost:${PORT}`);

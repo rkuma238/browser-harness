@@ -208,10 +208,23 @@ const SA = {
     await chrome.storage.local.set({ runs: next });
     return { ok: true, removed: runs.length - next.length };
   },
+  // Storage is a fixed ~10MB budget shared with settings, skills and schedules.
+  // Run history yields first so a full quota never breaks the rest.
+  MAX_RUNS: 50,
+  RUN_BYTES_BUDGET: 4 * 1024 * 1024,
   async saveRun(rec) {
     const { runs = [] } = await chrome.storage.local.get('runs');
     runs.unshift(rec);
-    await chrome.storage.local.set({ runs: runs.slice(0, 50) });
+    let keep = runs.slice(0, this.MAX_RUNS);
+    const bytes = (a) => { try { return JSON.stringify(a).length; } catch { return Infinity; } };
+    while (keep.length > 1 && bytes(keep) > this.RUN_BYTES_BUDGET) keep.pop();
+    for (let i = 0; i < 6; i++) {
+      try { await chrome.storage.local.set({ runs: keep }); return; }
+      catch {
+        if (keep.length <= 1) { try { await chrome.storage.local.set({ runs: [] }); } catch {} return; }
+        keep = keep.slice(0, Math.max(1, Math.floor(keep.length / 2)));
+      }
+    }
   },
 
   TOOLS: [

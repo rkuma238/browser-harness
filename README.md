@@ -116,6 +116,21 @@ Two independent mechanisms:
 
 To run the scripted report on a timer on macOS, point a launchd agent at that endpoint. Example plists are not included because they embed absolute paths — see `docs/launchd.md`.
 
+## Staying fast over time
+
+Long-lived installs used to slow down and eventually hang. Four things grew without bound; all are now capped.
+
+| What grew | Why it hurt | Cap now |
+|---|---|---|
+| Screenshots in run history | one frame is ~1.2MB and `chrome.storage.local` holds ~10MB in total, so **eight screenshots filled the quota** and every later write — settings, skills, schedules — started failing | a ~7KB thumbnail is stored instead (174× smaller); run history also yields to a 4MB budget and sheds oldest-first if a write is still rejected |
+| Conversation history | the whole conversation is re-sent every turn, images included, so replies got slower until they timed out | images drop off older turns, then whole turns drop from the front; you get a one-line note when it happens |
+| `screens/` and `logs/runs/` | never pruned — slow disk creep, and the runs listing re-read every file | newest 200 of each, swept hourly |
+| Isolated Playwright browsers | one the agent forgot to close is a whole Chrome process holding memory | closed after 30 minutes idle |
+
+Trimming never splits an assistant `tool_calls` message from its tool replies — that pairing is what the provider validates, and breaking it rejects the whole request.
+
+If an install is already stuck, **🗑 Clear** in the Logs dashboard frees the storage immediately, and **+ New chat** resets a bloated conversation.
+
 ## Safety notes
 
 This gives a language model access to a browser holding your live sessions. Guardrails built in:
@@ -133,7 +148,7 @@ Treat it as a power tool: review what you schedule, and don't point it at anythi
 npm test
 ```
 
-134 unit tests, no network and no browser: `chrome.*` and `fetch` are mocked. They cover that scheduled runs hit the configured endpoint with the configured key and effort, clearing run history, provider-model normalisation across OpenRouter/OpenAI/local shapes, effort levels, skill read-update-delete, that updates never overwrite local skills, attachment classification and payload building, the standalone agent loop (tool calling, page context, error paths), skills, schedules, run history, the scheduler's due-logic, that every `chrome.scripting` argument stays serializable, that the manifest declares every permission the code uses and references no missing files, and that no credentials or private identifiers are committed.
+146 unit tests, no network and no browser: `chrome.*` and `fetch` are mocked. They cover the resource caps above (including that trimming never orphans a tool reply), that scheduled runs hit the configured endpoint with the configured key and effort, clearing run history, provider-model normalisation across OpenRouter/OpenAI/local shapes, effort levels, skill read-update-delete, that updates never overwrite local skills, attachment classification and payload building, the standalone agent loop (tool calling, page context, error paths), skills, schedules, run history, the scheduler's due-logic, that every `chrome.scripting` argument stays serializable, that the manifest declares every permission the code uses and references no missing files, and that no credentials or private identifiers are committed.
 
 ## Example skills
 

@@ -132,6 +132,13 @@ function addImage(url, dataUrl) {
   messagesEl.appendChild(img);
   scroll();
 }
+function addNote(text) {
+  const d = document.createElement('div');
+  d.className = 'note';
+  d.textContent = text;
+  messagesEl.appendChild(d);
+  scroll();
+}
 function addError(text) {
   const d = document.createElement('div');
   d.className = 'err';
@@ -309,6 +316,16 @@ async function send() {
   history.push({ role: 'user', content: ATT.buildContent(text, sending) });
   attachments = [];
   renderAttachBar();
+
+  // keep the re-sent conversation bounded — see ATT.trimHistory
+  const trim = ATT.trimHistory(history);
+  if (trim.trimmed) {
+    history = trim.messages;
+    const bits = [];
+    if (trim.droppedTurns) bits.push(`${trim.droppedTurns} older turn${trim.droppedTurns === 1 ? '' : 's'}`);
+    if (trim.strippedImages) bits.push(`${trim.strippedImages} older image${trim.strippedImages === 1 ? '' : 's'}`);
+    addNote(`trimmed ${bits.join(' and ')} to keep this conversation fast — start a new chat to reset`);
+  }
 
   $('send').style.display = 'none';
   $('stop').style.display = '';

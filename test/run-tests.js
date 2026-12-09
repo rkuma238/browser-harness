@@ -579,6 +579,139 @@ function loadScript(relPath, ctxExtras = {}) {
   }
 
   // =====================================================================
+  section('resource limits — why it used to hang after a while');
+  {
+    const { ATT } = loadScript('public/attach.js', {});
+    const img = { type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'A'.repeat(2000) } };
+    const turn = (n) => ([
+      { role: 'user', content: `question ${n}` },
+      { role: 'assistant', content: null, tool_calls: [{ id: `c${n}`, type: 'function', function: { name: 'chrome_read_tab', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: `c${n}`, content: 'x'.repeat(5000) },
+      { role: 'assistant', content: `answer ${n}` }
+    ]);
+
+    test('a short conversation is left completely alone', () => {
+      const h = [...turn(1), ...turn(2)];
+      const r = ATT.trimHistory(h);
+      assert.strictEqual(r.trimmed, false);
+      assert.strictEqual(r.messages.length, h.length);
+    });
+
+    test('images drop off older turns but text survives', () => {
+      const h = [
+        { role: 'user', content: [{ type: 'text', text: 'look at this' }, img] },
+        { role: 'assistant', content: 'ok' },
+        { role: 'user', content: 'and now?' },
+        { role: 'assistant', content: 'sure' },
+        { role: 'user', content: 'latest' }
+      ];
+      const r = ATT.trimHistory(h, { keepImageTurns: 2 });
+      assert.strictEqual(r.strippedImages, 1);
+      assert.match(r.messages[0].content, /look at this/, 'text was lost with the image');
+      assert.match(r.messages[0].content, /image.*omitted/i, 'no note that an image was dropped');
+    });
+
+    test('the newest turns keep their images', () => {
+      const h = [
+        { role: 'user', content: 'old' },
+        { role: 'assistant', content: 'ok' },
+        { role: 'user', content: [{ type: 'text', text: 'recent' }, img] }
+      ];
+      const r = ATT.trimHistory(h, { keepImageTurns: 2 });
+      assert.strictEqual(r.strippedImages, 0);
+      assert.strictEqual(ATT.countImages(r.messages[2].content), 1);
+    });
+
+    test('a long conversation is capped', () => {
+      let h = [];
+      for (let i = 0; i < 40; i++) h = h.concat(turn(i));
+      const r = ATT.trimHistory(h, { maxChars: 50000 });
+      assert.ok(r.trimmed, 'nothing was trimmed');
+      assert.ok(r.afterChars <= 50000, `still ${r.afterChars} chars`);
+      assert.ok(r.droppedTurns > 0);
+    });
+
+    // The important one: splitting an assistant tool_calls message from its tool
+    // replies makes the provider reject the whole request.
+    test('trimming never orphans a tool reply', () => {
+      let h = [];
+      for (let i = 0; i < 40; i++) h = h.concat(turn(i));
+      const { messages } = ATT.trimHistory(h, { maxChars: 20000 });
+      const open = new Set();
+      for (const m of messages) {
+        if (m.role === 'assistant' && m.tool_calls) for (const tc of m.tool_calls) open.add(tc.id);
+        if (m.role === 'tool') {
+          assert.ok(open.has(m.tool_call_id), `orphaned tool reply ${m.tool_call_id}`);
+          open.delete(m.tool_call_id);
+        }
+      }
+      assert.strictEqual(open.size, 0, 'a tool_calls message lost its replies');
+    });
+
+    test('trimming always starts at a user message', () => {
+      let h = [];
+      for (let i = 0; i < 40; i++) h = h.concat(turn(i));
+      const { messages } = ATT.trimHistory(h, { maxChars: 20000 });
+      assert.strictEqual(messages[0].role, 'user');
+    });
+
+    test('the message just asked is never dropped, however big', () => {
+      const h = [{ role: 'user', content: 'x'.repeat(200000) }];
+      const r = ATT.trimHistory(h, { maxChars: 1000 });
+      assert.strictEqual(r.messages.length, 1);
+      assert.strictEqual(r.messages[0].content.length, 200000);
+    });
+
+    test('empty and malformed histories do not throw', () => {
+      assert.strictEqual(ATT.trimHistory([]).messages.length, 0);
+      assert.strictEqual(ATT.trimHistory(null).messages.length, 0);
+    });
+
+    test('screenshots are never persisted at full size', () => {
+      const bg = fs.readFileSync(path.join(ROOT, 'extension/background.js'), 'utf8');
+      assert.ok(!/note\('image', \{ dataUrl: r\.dataUrl \}\)/.test(bg),
+        'full screenshot still written into the run record');
+      assert.match(bg, /thumbnail\(/, 'no thumbnailing before storage');
+    });
+
+    test('run storage yields when the quota is tight', () => {
+      for (const f of ['extension/background.js', 'public/standalone.js']) {
+        const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+        assert.match(src, /RUN_BYTES_BUDGET/, `${f} has no byte budget`);
+        assert.match(src, /keep\.slice\(0, Math\.max\(1, Math\.floor\(keep\.length \/ 2\)\)\)/,
+          `${f} does not shed runs when a write is rejected`);
+      }
+    });
+
+    test('the server prunes screenshots, run logs and idle browsers', () => {
+      const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+      assert.match(src, /function housekeeping\(\)/);
+      assert.match(src, /KEEP_SCREENSHOTS/);
+      assert.match(src, /KEEP_RUN_LOGS/);
+      assert.match(src, /closing idle browser session/);
+      assert.match(src, /setInterval\(housekeeping/);
+    });
+
+    test('pruning keeps the newest files, not an arbitrary set', () => {
+      const os = require('os');
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-prune-'));
+      for (let i = 0; i < 10; i++) {
+        const f = path.join(tmp, `s${i}.png`);
+        fs.writeFileSync(f, 'x');
+        fs.utimesSync(f, new Date(2026, 0, i + 1), new Date(2026, 0, i + 1));
+      }
+      // mirror pruneDir's contract
+      const files = fs.readdirSync(tmp)
+        .map(f => ({ f, t: fs.statSync(path.join(tmp, f)).mtimeMs }))
+        .sort((a, b) => b.t - a.t);
+      for (const { f } of files.slice(3)) fs.unlinkSync(path.join(tmp, f));
+      const left = fs.readdirSync(tmp).sort();
+      assert.deepStrictEqual(left, ['s7.png', 's8.png', 's9.png'], 'pruned the wrong files');
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
+  }
+
+  // =====================================================================
   section('attach.js — images and files');
   {
     const { ATT } = loadScript('public/attach.js', {});

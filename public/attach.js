@@ -62,6 +62,77 @@ const ATT = {
     return content.filter(p => p.type === 'text').map(p => p.text).join('\n');
   },
 
+  // ---- conversation trimming -------------------------------------------------
+  // Every turn re-sends the whole conversation. Tool results and (especially)
+  // base64 images make that grow without bound until requests slow to a crawl
+  // and eventually time out — the classic "works for a while then hangs".
+  //
+  // Two levers, in order of cheapness:
+  //   1. drop images from older user messages (text is kept)
+  //   2. drop whole turns from the front
+  // A turn starts at a user message and runs to just before the next one, so
+  // an assistant tool_calls message is never separated from its tool replies —
+  // splitting that pair makes the API reject the request outright.
+  MAX_HISTORY_CHARS: 180000,
+  KEEP_IMAGE_TURNS: 2,
+
+  sizeOf(messages) {
+    try { return JSON.stringify(messages).length; } catch { return Infinity; }
+  },
+
+  stripImages(content) {
+    if (!Array.isArray(content)) return content;
+    const text = content.filter(p => p.type === 'text').map(p => p.text).join('\n');
+    const dropped = content.filter(p => p.type === 'image_url').length;
+    if (!dropped) return content;
+    const note = `[${dropped} image${dropped === 1 ? '' : 's'} from an earlier message omitted]`;
+    return text ? `${text}\n${note}` : note;
+  },
+
+  // indices where each turn begins (every user message)
+  turnStarts(messages) {
+    const idx = [];
+    messages.forEach((m, i) => { if (m.role === 'user') idx.push(i); });
+    return idx;
+  },
+
+  trimHistory(messages, opts = {}) {
+    const maxChars = opts.maxChars ?? this.MAX_HISTORY_CHARS;
+    const keepImageTurns = opts.keepImageTurns ?? this.KEEP_IMAGE_TURNS;
+    if (!Array.isArray(messages) || !messages.length) return { messages: messages || [], trimmed: false };
+
+    let out = messages.slice();
+    const before = this.sizeOf(out);
+    let droppedTurns = 0, strippedImages = 0;
+
+    // 1. images only stay on the most recent few turns
+    const starts = this.turnStarts(out);
+    // index from which images are KEPT; 0 means "keep them all"
+    const imageCutoff = starts.length > keepImageTurns ? starts[starts.length - keepImageTurns] : 0;
+    out = out.map((m, i) => {
+      if (i >= imageCutoff || !Array.isArray(m.content)) return m;
+      const n = this.countImages(m.content);
+      if (!n) return m;
+      strippedImages += n;
+      return { ...m, content: this.stripImages(m.content) };
+    });
+
+    // 2. still too big — drop whole turns from the front, always keeping the last one
+    while (this.sizeOf(out) > maxChars) {
+      const s = this.turnStarts(out);
+      if (s.length <= 1) break;                 // never drop the message being asked
+      out = out.slice(s[1]);                    // everything before the 2nd turn goes
+      droppedTurns++;
+    }
+
+    return {
+      messages: out,
+      trimmed: droppedTurns > 0 || strippedImages > 0,
+      droppedTurns, strippedImages,
+      beforeChars: before, afterChars: this.sizeOf(out)
+    };
+  },
+
   countImages(content) {
     return Array.isArray(content) ? content.filter(p => p.type === 'image_url').length : 0;
   }
